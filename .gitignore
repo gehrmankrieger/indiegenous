@@ -1,0 +1,17 @@
+# Python
+.venv/
+__pycache__/
+.ruff_cache/
+.pytest_cache/
+
+# Secrets: keys and connection strings live in .env files, never in git. `neon init` writes
+# the Neon project's variables to .env.local and its project link to .neon.
+.env
+.env.local
+.neon
+
+# Downloaded Steam data and the embedding model's files (rebuilt by the scripts)
+api/data/
+
+# Claude Code's local settings for this machine
+.claude/settings.local.json
