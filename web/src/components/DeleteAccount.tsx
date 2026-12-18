@@ -13,9 +13,9 @@ export function DeleteAccount() {
   const [error, setError] = useState<string | null>(null);
   const [busy, start] = useTransition();
   return (
-    <section className="mt-10 border-t border-black/10 pt-6 dark:border-white/15">
-      <h2 className="mb-2 text-lg font-semibold">Delete my account</h2>
-      <p className="mb-3 text-sm opacity-80">
+    <section className="rounded-[0.875rem] border border-skip/30 bg-skip/5 p-6">
+      <h2 className="kicker mb-2 text-skip">Delete my account</h2>
+      <p className="mb-4 text-sm leading-relaxed text-muted">
         This removes your account, your pieces with their fact notes and votes, your votes on
         other pieces, and any drafts waiting in the AI editor. It can&apos;t be undone. You can
         sign in again later, as a new writer.
@@ -31,23 +31,23 @@ export function DeleteAccount() {
           });
         }}
       >
-        <label className="mb-2 block text-sm">
+        <label className="mb-3 block max-w-xs text-sm">
           Type <strong>{CONFIRM}</strong> to confirm
           <input
             value={typed}
             onChange={(event) => setTyped(event.target.value)}
-            className="ml-2 rounded border border-black/20 px-2 py-1 dark:border-white/25"
+            className="field"
             autoComplete="off"
           />
         </label>
         <button
           type="submit"
           disabled={busy || typed.trim().toLowerCase() !== CONFIRM}
-          className="rounded border border-red-600 px-3 py-1 text-red-600 disabled:opacity-40"
+          className="btn btn-danger"
         >
           {busy ? "Deleting…" : "Delete my account"}
         </button>
-        {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
+        {error && <p className="mt-2 text-sm text-skip">{error}</p>}
       </form>
     </section>
   );

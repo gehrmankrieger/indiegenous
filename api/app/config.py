@@ -34,10 +34,14 @@ def database_url() -> str:
     """The direct connection, not the pooled one. Neon's pooler (PgBouncer in transaction mode)
     hands each transaction to any server connection, so a session setting such as
     `hnsw.iterative_scan` (app/db.py) would not stick."""
-    url = os.environ.get("DATABASE_URL_UNPOOLED") or os.environ.get("DATABASE_URL")
+    url = (os.environ.get("DATABASE_URL_UNPOOLED") or os.environ.get("DATABASE_URL") or "").strip()
     if not url:
         raise RuntimeError(
             "No database URL: run `neon init` at the project root, or copy api/.env.example "
             "to api/.env and fill in DATABASE_URL"
         )
+    # Copied from a .env file with its quotes, the URL can't be read, and the connection pool
+    # only reports a timeout. Say what is wrong instead (without the URL, which has a password).
+    if url[0] in "\"'" or url[-1] in "\"'":
+        raise RuntimeError("The database URL starts or ends with a quote mark: remove the quotes")
     return url

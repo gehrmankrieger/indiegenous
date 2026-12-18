@@ -15,6 +15,12 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   poweredByHeader: false,
+  // Game art and avatars come straight from Steam's image servers, already sized; they are
+  // not resized here.
+  images: {
+    unoptimized: true,
+    remotePatterns: [{ protocol: "https", hostname: "**.steamstatic.com" }],
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

@@ -5,14 +5,14 @@ import { useActionState, useState, useTransition } from "react";
 import { finishEditor, publishPiece, startEditor, type FormState } from "@/app/actions";
 import type { EditorPause, GameSummary } from "@/lib/api";
 
-const input = "w-full rounded border border-black/20 bg-transparent px-2 py-1.5 dark:border-white/25";
+const input = "field";
 const MIN_BODY = 100;
 
 function YesNo({ name, question }: { name: string; question: string }) {
   return (
     <fieldset className="text-sm">
-      <legend>{question}</legend>
-      <label className="mr-4">
+      <legend className="mb-1">{question}</legend>
+      <label className="mr-5">
         <input type="radio" name={name} value="yes" required /> Yes
       </label>
       <label>
@@ -24,6 +24,7 @@ function YesNo({ name, question }: { name: string; question: string }) {
 
 export function WriteForm(props: {
   games: GameSummary[];
+  initialGame?: number;
   editorOn: boolean;
   editorLeft: number;
   mayPublish: boolean;
@@ -32,7 +33,7 @@ export function WriteForm(props: {
     error: null,
   });
   const [kind, setKind] = useState("review");
-  const [appid, setAppid] = useState(String(props.games[0]?.appid ?? ""));
+  const [appid, setAppid] = useState(String(props.initialGame ?? props.games[0]?.appid ?? ""));
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [pause, setPause] = useState<EditorPause | null>(null);
@@ -71,9 +72,9 @@ export function WriteForm(props: {
   const changedSince = pause !== null && body !== askedFor;
 
   return (
-    <form action={publish} className="space-y-4">
+    <form action={publish} className="space-y-5">
       {!props.mayPublish && (
-        <p className="rounded bg-amber-500/15 p-2 text-sm">
+        <p className="rounded-lg border border-wait/30 bg-wait/10 p-3 text-sm">
           New writers publish one piece a day for their first 30 days. You can write now and
           publish tomorrow.
         </p>
@@ -147,26 +148,26 @@ export function WriteForm(props: {
         <textarea name="body" value={body} onChange={(e) => setBody(e.target.value)} rows={16} className={`${input} font-[inherit] leading-relaxed`} required minLength={MIN_BODY} />
       </label>
 
-      <section className="rounded border border-black/15 p-3 dark:border-white/20">
+      <section className="card p-5">
         <div className="flex flex-wrap items-center gap-3">
-          <strong className="text-sm">AI editor</strong>
+          <strong className="kicker">AI editor</strong>
           {props.editorOn ? (
             <>
-              <button type="button" onClick={ask} disabled={busy || body.length < MIN_BODY} className="rounded bg-black px-3 py-1 text-sm text-white disabled:opacity-40 dark:bg-white dark:text-black">
+              <button type="button" onClick={ask} disabled={busy || body.length < MIN_BODY} className="btn btn-primary">
                 {busy && !pause ? "Reading…" : "Get suggestions"}
               </button>
-              <span className="text-xs opacity-70">
+              <span className="text-xs text-muted">
                 {props.editorLeft} left today. It suggests; nothing changes unless you tick it.
               </span>
             </>
           ) : (
-            <span className="text-sm opacity-70">Off (turn it on in Settings). Fact notes still run when you publish.</span>
+            <span className="text-sm text-muted">Off (turn it on in Settings). Fact notes still run when you publish.</span>
           )}
         </div>
-        {editorError && <p className="mt-2 text-sm text-red-600">{editorError}</p>}
+        {editorError && <p className="mt-2 text-sm text-skip">{editorError}</p>}
         {pause && (
-          <div className="mt-3 space-y-3 text-sm">
-            {pause.error && <p className="text-red-600">Suggestions failed: {pause.error}</p>}
+          <div className="mt-4 space-y-3 text-sm">
+            {pause.error && <p className="text-skip">Suggestions failed: {pause.error}</p>}
             {pause.flags.filter((f) => f.note).map((f) => (
               <p key={f.claim} className="rounded border-l-4 border-amber-500 bg-amber-500/10 px-2 py-1">
                 “{f.claim}”: {f.note}{" "}
@@ -179,7 +180,7 @@ export function WriteForm(props: {
               </p>
             ))}
             {pause.edits.length === 0 ? (
-              <p className="opacity-70">No edits suggested.</p>
+              <p className="text-muted">No edits suggested.</p>
             ) : (
               <ul className="space-y-2">
                 {pause.edits.map((e) => (
@@ -200,19 +201,19 @@ export function WriteForm(props: {
               <div>
                 Headline ideas:{" "}
                 {pause.headlines.map((h) => (
-                  <button key={h} type="button" onClick={() => setTitle(h)} className="mr-2 mt-1 rounded border border-black/20 px-2 py-0.5 dark:border-white/25">
+                  <button key={h} type="button" onClick={() => setTitle(h)} className="btn btn-ghost mr-2 mt-1 px-2.5 py-1 text-xs">
                     {h}
                   </button>
                 ))}
               </div>
             )}
-            {pause.tags.length > 0 && <p className="opacity-70">Tags: {pause.tags.join(", ")}</p>}
+            {pause.tags.length > 0 && <p className="text-muted">Tags: {pause.tags.join(", ")}</p>}
             {changedSince ? (
-              <p className="text-amber-700 dark:text-amber-400">
+              <p className="text-wait">
                 Your text changed since these suggestions. Ask again to apply edits.
               </p>
             ) : (
-              <button type="button" onClick={apply} disabled={busy} className="rounded border border-current px-3 py-1">
+              <button type="button" onClick={apply} disabled={busy} className="btn btn-ghost">
                 {chosen.size ? `Apply ${chosen.size} chosen edit${chosen.size === 1 ? "" : "s"}` : "Done, apply none"}
               </button>
             )}
@@ -220,8 +221,8 @@ export function WriteForm(props: {
         )}
       </section>
 
-      <section className="space-y-2 rounded border border-black/15 p-3 dark:border-white/20">
-        <strong className="text-sm">Disclosure (shown on your piece)</strong>
+      <section className="card space-y-4 p-5">
+        <strong className="kicker">Disclosure (shown on your piece)</strong>
         <YesNo name="got_free" question="Did you get the game free (a review key)?" />
         <YesNo name="sponsored" question="Were you paid or sponsored for this piece?" />
         <YesNo name="affiliate" question="Does the piece contain affiliate links?" />
@@ -231,11 +232,11 @@ export function WriteForm(props: {
         </label>
       </section>
 
-      {state.error && <p className="text-sm text-red-600">{state.error}</p>}
-      <button type="submit" disabled={publishing || !props.mayPublish} className="rounded bg-black px-4 py-2 text-white disabled:opacity-40 dark:bg-white dark:text-black">
+      {state.error && <p className="text-sm text-skip">{state.error}</p>}
+      <button type="submit" disabled={publishing || !props.mayPublish} className="btn btn-primary btn-lg">
         {publishing ? "Publishing…" : "Publish"}
       </button>
-      <p className="text-xs opacity-70">Every published piece gets AI fact notes from cited sources.</p>
+      <p className="text-xs text-muted">Every published piece gets AI fact notes from cited sources.</p>
     </form>
   );
 }

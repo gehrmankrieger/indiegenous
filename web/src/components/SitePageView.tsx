@@ -1,6 +1,7 @@
 import ReactMarkdown from "react-markdown";
 
 import { api, ApiError, type SitePage } from "@/lib/api";
+import { day } from "@/lib/site";
 
 /** A text page kept in the database (no raw HTML is rendered from it). */
 export async function SitePageView({ slug, fallbackTitle }: { slug: string; fallbackTitle: string }) {
@@ -11,14 +12,19 @@ export async function SitePageView({ slug, fallbackTitle }: { slug: string; fall
     if (!(err instanceof ApiError && err.status === 404)) throw err;
   }
   return (
-    <article className="prose-sm">
-      <h1 className="mb-4 text-2xl font-bold">{page?.title ?? fallbackTitle}</h1>
+    <article className="mx-auto max-w-3xl">
+      <header className="mb-8 border-b border-line pb-6">
+        <h1 className="font-display text-5xl font-extrabold uppercase tracking-tight md:text-6xl">
+          {page?.title ?? fallbackTitle}
+        </h1>
+        {page && <p className="mt-2 text-sm text-muted">Updated {day(page.updated_at)}</p>}
+      </header>
       {page ? (
-        <div className="space-y-3 [&_a]:underline [&_h2]:mt-6 [&_h2]:text-lg [&_h2]:font-semibold [&_li]:ml-5 [&_ol]:list-decimal [&_ul]:list-disc">
+        <div className="prose-site">
           <ReactMarkdown>{page.markdown}</ReactMarkdown>
         </div>
       ) : (
-        <p className="opacity-70">Not written yet.</p>
+        <p className="text-muted">Not written yet.</p>
       )}
     </article>
   );

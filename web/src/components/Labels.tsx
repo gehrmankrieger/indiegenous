@@ -1,19 +1,25 @@
 import type { PieceSummary } from "@/lib/api";
-import { KIND_LABELS, VERDICT_LABELS } from "@/lib/site";
+import { KIND_LABELS, VERDICT_LABELS, VERDICT_TONES } from "@/lib/site";
 
-const tag = "rounded px-1.5 py-0.5 text-xs font-medium";
+export function KindChip({ kind }: { kind: PieceSummary["kind"] }) {
+  return <span className="chip bg-accent-strong text-white">{KIND_LABELS[kind]}</span>;
+}
 
+export function VerdictChip({ verdict }: { verdict: NonNullable<PieceSummary["verdict"]> }) {
+  return <span className={`chip ${VERDICT_TONES[verdict]}`}>{VERDICT_LABELS[verdict]}</span>;
+}
+
+/** Labels a reader should see before reading: rumor, AI-drafted, the writer's industry tie. */
 export function Labels({ piece }: { piece: PieceSummary }) {
+  if (!piece.rumor && !piece.ai_drafted && !piece.author_industry) return null;
   return (
     <span className="flex flex-wrap gap-1.5">
-      <span className={`${tag} bg-black/5 dark:bg-white/10`}>{KIND_LABELS[piece.kind]}</span>
-      {piece.verdict && (
-        <span className={`${tag} bg-emerald-600/15`}>{VERDICT_LABELS[piece.verdict]}</span>
-      )}
-      {piece.rumor && <span className={`${tag} bg-amber-500/20`}>Rumor</span>}
-      {piece.ai_drafted && <span className={`${tag} bg-sky-500/20`}>AI-drafted</span>}
+      {piece.rumor && <span className="chip bg-wait/15 text-wait">Rumor</span>}
+      {piece.ai_drafted && <span className="chip bg-sky-400/15 text-sky-300">AI-drafted</span>}
       {piece.author_industry && (
-        <span className={`${tag} bg-fuchsia-500/20`}>industry: {piece.author_industry}</span>
+        <span className="chip bg-fuchsia-400/15 normal-case tracking-normal text-fuchsia-300">
+          industry: {piece.author_industry}
+        </span>
       )}
     </span>
   );
@@ -21,12 +27,24 @@ export function Labels({ piece }: { piece: PieceSummary }) {
 
 /** The disclosure lines, shown on every piece whatever the answers. */
 export function Disclosures({ piece }: { piece: PieceSummary }) {
-  const line = (yes: boolean, ifYes: string, ifNo: string) => (yes ? ifYes : ifNo);
+  const rows: [boolean, string, string][] = [
+    [piece.got_free, "Got the game free (a review key).", "Paid for the game or didn't get it free."],
+    [piece.sponsored, "Paid or sponsored for this piece.", "Not paid or sponsored for this piece."],
+    [piece.affiliate, "Contains affiliate links.", "No affiliate links."],
+  ];
   return (
-    <ul className="space-y-0.5 text-sm opacity-80">
-      <li>{line(piece.got_free, "Got the game free (a review key).", "Paid for the game or didn't get it free.")}</li>
-      <li>{line(piece.sponsored, "Paid or sponsored for this piece.", "Not paid or sponsored for this piece.")}</li>
-      <li>{line(piece.affiliate, "Contains affiliate links.", "No affiliate links.")}</li>
+    <ul className="space-y-2 text-sm">
+      {rows.map(([yes, ifYes, ifNo]) => (
+        <li key={ifNo} className="flex items-start gap-2.5">
+          <span
+            aria-hidden
+            className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${yes ? "bg-wait text-black" : "bg-raised text-muted"}`}
+          >
+            {yes ? "!" : "–"}
+          </span>
+          <span className={yes ? "text-fg" : "text-muted"}>{yes ? ifYes : ifNo}</span>
+        </li>
+      ))}
     </ul>
   );
 }

@@ -1,7 +1,8 @@
 import "server-only";
 
 // The Python API is called only from the server: the site key never reaches a browser.
-const API_URL = process.env.API_URL ?? "http://127.0.0.1:8000";
+// A trailing slash would make every path start with "//", which the API doesn't match.
+const API_URL = (process.env.API_URL ?? "http://127.0.0.1:8000").trim().replace(/\/+$/, "");
 
 export class ApiError extends Error {
   constructor(

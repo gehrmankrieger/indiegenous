@@ -1,7 +1,8 @@
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { Loading } from "@/components/Loading";
 
+import { Avatar } from "@/components/Art";
+import { Loading, SectionHead } from "@/components/Loading";
 import { PieceCard } from "@/components/PieceCard";
 import { api, ApiError, type PieceSummary, type User } from "@/lib/api";
 import { day } from "@/lib/site";
@@ -15,24 +16,38 @@ async function Writer({ params }: { params: PageProps<"/writers/[id]">["params"]
     if (err instanceof ApiError && err.status === 404) notFound();
     throw err;
   }
+  const count = writer.pieces.length;
   return (
     <>
-      <h1 className="text-2xl font-bold">{writer.name}</h1>
-      <p className="text-sm opacity-75">
-        Writing since {day(writer.created_at)}
-        {writer.industry && (
-          <span className="ml-2 rounded bg-fuchsia-500/20 px-1.5 py-0.5 text-xs font-medium">
-            industry: {writer.industry}
-          </span>
-        )}
-      </p>
-      <div className="mt-4">
-        {writer.pieces.length === 0 ? (
-          <p className="opacity-70">No pieces yet.</p>
+      <section className="card flex flex-wrap items-center gap-6 p-6 md:p-8">
+        <Avatar src={writer.avatar_url} name={writer.name} size={88} />
+        <div>
+          <p className="kicker">Writer</p>
+          <h1 className="font-display text-5xl font-extrabold uppercase leading-none tracking-tight">{writer.name}</h1>
+          <p className="mt-2 text-sm text-muted">
+            Writing since {day(writer.created_at)} · {count} piece{count === 1 ? "" : "s"}
+          </p>
+          {writer.industry && (
+            <p className="mt-3">
+              <span className="chip bg-fuchsia-400/15 normal-case tracking-normal text-fuchsia-300">
+                industry: {writer.industry}
+              </span>
+            </p>
+          )}
+        </div>
+      </section>
+      <section className="mt-12">
+        <SectionHead title="Pieces" />
+        {count === 0 ? (
+          <p className="card p-6 text-muted">No pieces yet.</p>
         ) : (
-          writer.pieces.map((p) => <PieceCard key={p.id} piece={p} />)
+          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            {writer.pieces.map((p) => (
+              <PieceCard key={p.id} piece={p} />
+            ))}
+          </div>
         )}
-      </div>
+      </section>
     </>
   );
 }

@@ -28,24 +28,32 @@ export function VoteButtons(props: {
     });
   };
 
-  if (!props.signedIn) return <span className="text-sm opacity-70">score {score} · sign in to vote</span>;
-  const button = (value: -1 | 1, label: string) => (
+  if (!props.signedIn) {
+    return (
+      <span className="text-sm text-muted">
+        <span className="font-display text-xl font-bold text-fg">▲ {score}</span> · sign in to vote
+      </span>
+    );
+  }
+  const button = (value: -1 | 1, label: string, on: string) => (
     <button
       type="button"
       disabled={pending}
       onClick={() => cast(value)}
       aria-pressed={mine === value}
-      className={`rounded border px-2 py-0.5 text-sm ${mine === value ? "border-current font-bold" : "border-black/20 dark:border-white/25"}`}
+      className={`rounded-md px-3 py-1.5 text-sm font-semibold transition-colors ${mine === value ? on : "text-muted hover:bg-raised hover:text-fg"}`}
     >
       {label}
     </button>
   );
   return (
-    <span className="flex items-center gap-2">
-      {button(1, "▲ Up")}
-      <span className="min-w-8 text-center text-sm">{score}</span>
-      {button(-1, "▼ Down")}
-      {error && <span className="text-sm text-red-600">{error}</span>}
+    <span className="flex items-center gap-3">
+      <span className="flex items-center rounded-lg border border-line bg-surface p-1">
+        {button(1, "▲ Up", "bg-buy/15 text-buy")}
+        <span className="min-w-10 text-center font-display text-xl font-bold">{score}</span>
+        {button(-1, "▼ Down", "bg-skip/15 text-skip")}
+      </span>
+      {error && <span className="text-sm text-skip">{error}</span>}
     </span>
   );
 }

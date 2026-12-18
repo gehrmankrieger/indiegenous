@@ -13,7 +13,7 @@ function paragraphs(body: string): Paragraph[] {
  *  and the claim itself highlighted. */
 export function PieceBody({ body, notes }: { body: string; notes: Note[] }) {
   return (
-    <div className="space-y-4 leading-relaxed">
+    <div className="space-y-5 leading-[1.8]">
       {paragraphs(body).map((p) => {
         const end = p.start + p.text.length;
         const mine = notes
@@ -27,7 +27,7 @@ export function PieceBody({ body, notes }: { body: string; notes: Note[] }) {
           if (from < at) return; // overlapping claims: highlight the first only
           parts.push(p.text.slice(at, from));
           parts.push(
-            <mark key={i} className="rounded bg-amber-300/40 px-0.5 text-inherit">
+            <mark key={i} className="rounded bg-wait/20 px-0.5 text-inherit underline decoration-wait/70 decoration-2 underline-offset-4">
               {p.text.slice(from, to)}
             </mark>,
           );
@@ -40,13 +40,13 @@ export function PieceBody({ body, notes }: { body: string; notes: Note[] }) {
             {mine.map((n) => (
               <aside
                 key={`note-${n.start}`}
-                className="mt-2 rounded border-l-4 border-amber-500 bg-amber-500/10 px-3 py-2 text-sm"
+                className="mt-3 rounded-r-lg border-l-4 border-wait bg-wait/10 px-4 py-3 text-sm leading-relaxed"
               >
-                <span className="font-semibold">Fact note: </span>
+                <span className="kicker mr-2 text-wait">Fact note</span>
                 {n.text}{" "}
                 {n.url && (
-                  <a href={n.url} className="underline" rel="nofollow noopener" target="_blank">
-                    source
+                  <a href={n.url} className="whitespace-nowrap font-semibold text-wait hover:underline" rel="nofollow noopener" target="_blank">
+                    source ↗
                   </a>
                 )}
               </aside>

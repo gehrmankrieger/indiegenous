@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 
 import { DevSignIn } from "@/components/DevSignIn";
-import { Loading } from "@/components/Loading";
 import { devLogin, localPath, siteUrl, STEAM_RETURN_PATH } from "@/lib/auth";
 import { steamLoginUrl } from "@/lib/steam";
 
@@ -24,11 +23,11 @@ async function SignInOptions({ searchParams }: { searchParams: PageProps<"/signi
   return (
     <>
       {error && (
-        <p role="alert" className="mb-4 rounded border border-red-500/40 p-3 text-sm">
+        <p role="alert" className="mb-5 rounded-lg border border-skip/40 bg-skip/10 p-3 text-sm">
           {ERRORS[error] ?? "Something went wrong while signing in. Please try again."}
         </p>
       )}
-      <a href={steamLoginUrl(returnTo, siteUrl())} className="inline-block">
+      <a href={steamLoginUrl(returnTo, siteUrl())} className="inline-block rounded transition hover:brightness-110">
         {/* Steam asks sites to use its own button; it is a fixed-size image on Steam's CDN. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
@@ -38,7 +37,7 @@ async function SignInOptions({ searchParams }: { searchParams: PageProps<"/signi
           height={35}
         />
       </a>
-      <p className="mt-4 text-sm opacity-70">
+      <p className="mt-5 text-sm leading-relaxed text-muted">
         You sign in on Steam&apos;s own page; this site never sees your password. It keeps your
         Steam ID, your public Steam name and avatar.
       </p>
@@ -49,11 +48,14 @@ async function SignInOptions({ searchParams }: { searchParams: PageProps<"/signi
 
 export default function SignInPage(props: PageProps<"/signin">) {
   return (
-    <section className="max-w-md">
-      <h1 className="mb-4 text-2xl font-bold">Sign in</h1>
-      <Suspense fallback={<Loading />}>
-        <SignInOptions searchParams={props.searchParams} />
-      </Suspense>
+    <section className="mx-auto mt-6 max-w-md">
+      <div className="card p-8">
+        <p className="kicker">Writers and voters</p>
+        <h1 className="mb-5 mt-1 font-display text-4xl font-extrabold uppercase tracking-tight">Sign in</h1>
+        <Suspense fallback={<div className="h-9 w-44 animate-pulse rounded bg-raised" />}>
+          <SignInOptions searchParams={props.searchParams} />
+        </Suspense>
+      </div>
     </section>
   );
 }
