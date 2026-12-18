@@ -65,8 +65,13 @@ export async function publishPiece(_prev: FormState, form: FormData): Promise<Fo
   redirect(`/pieces/${id}`);
 }
 
+// Server actions can be called with any arguments, so values that go into an API path are
+// checked here first.
+const EDITOR_SESSION = /^\d+-[0-9a-f]{32}$/;
+
 export async function votePiece(pieceId: number, value: -1 | 0 | 1): Promise<number> {
   const uid = await signedIn();
+  if (!Number.isSafeInteger(pieceId) || pieceId < 1) throw new Error("No such piece.");
   const out = await api<{ score: number }>(`/pieces/${pieceId}/vote`, {
     method: "POST",
     userId: uid,
@@ -99,6 +104,7 @@ export async function finishEditor(
 ): Promise<{ ok: true; revised: string; applied: string[] } | { ok: false; error: string }> {
   try {
     const uid = await signedIn();
+    if (!EDITOR_SESSION.test(session)) throw new Error("No such editor session.");
     const out = await api<{ revised: string; applied: string[] }>(`/editor/${session}/finish`, {
       method: "POST",
       userId: uid,
@@ -108,6 +114,18 @@ export async function finishEditor(
   } catch (err) {
     return { ok: false, error: message(err) };
   }
+}
+
+/** Delete the signed-in writer's account and everything they made. The browser signs out
+ *  afterwards (DeleteAccount). */
+export async function deleteAccount(): Promise<FormState> {
+  try {
+    const uid = await signedIn();
+    await api("/me", { method: "DELETE", userId: uid });
+  } catch (err) {
+    return { error: message(err) };
+  }
+  return { error: null };
 }
 
 export async function saveSettings(_prev: FormState, form: FormData): Promise<FormState> {

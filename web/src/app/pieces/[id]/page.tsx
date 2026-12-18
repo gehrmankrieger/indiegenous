@@ -38,14 +38,18 @@ async function PieceView({ params }: { params: PageProps<"/pieces/[id]">["params
       )}
       {piece.kind === "patch" && piece.patch_url && (
         <p className="mt-2 text-sm">
-          Covers <a href={piece.patch_url} className="underline">these patch notes</a>.
+          Covers{" "}
+          <a href={piece.patch_url} className="underline" rel="nofollow ugc noopener">
+            these patch notes
+          </a>
+          .
         </p>
       )}
       {piece.kind === "news" && piece.source_urls.length > 0 && (
         <p className="mt-2 text-sm">
           Sources:{" "}
           {piece.source_urls.map((u, i) => (
-            <a key={u} href={u} className="mr-2 underline" rel="nofollow noopener">
+            <a key={u} href={u} className="mr-2 underline" rel="nofollow ugc noopener">
               {i + 1}
             </a>
           ))}

@@ -42,7 +42,8 @@ const providers: NextAuthOptions["providers"] = [
           image: player?.avatar ?? null,
         };
       } catch (error) {
-        console.error("Steam sign-in failed:", error);
+        // The message only: a request error's details could include the API key's URL.
+        console.error("Steam sign-in failed:", error instanceof Error ? error.message : "unknown");
         return null;
       }
     },

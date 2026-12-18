@@ -27,6 +27,11 @@ def test_health_needs_no_key(client):
     assert client.get("/health").json() == {"ok": True}
 
 
+def test_the_generated_api_docs_are_not_public(client):
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert client.get(path).status_code == 404
+
+
 def test_every_other_route_needs_the_site_key(client):
     assert client.get("/feed").status_code == 401
     assert client.get("/feed", headers={"X-Site-Key": "wrong"}).status_code == 401
@@ -42,6 +47,48 @@ def test_publishing_needs_a_signed_in_writer(client):
 def test_no_site_key_configured_means_closed(client, monkeypatch):
     monkeypatch.delenv("SITE_API_KEY")
     assert client.get("/feed", headers={"X-Site-Key": ""}).status_code == 503
+
+
+class FakeSaver:
+    def __init__(self):
+        self.deleted = []
+
+    def delete_thread(self, thread_id):
+        self.deleted.append(thread_id)
+
+
+def test_deleting_an_account_drops_its_editor_sessions_then_the_writer(client, monkeypatch):
+    fake, done = FakeSaver(), []
+    main.app.dependency_overrides[main.signed_in] = lambda: {"id": 7, "editor_on": True}
+    monkeypatch.setattr(main, "saver", lambda: fake)
+    monkeypatch.setattr(main.sessions, "of_user", lambda conn, uid: [f"{uid}-a", f"{uid}-b"])
+    monkeypatch.setattr(main.store, "delete_user",
+                        lambda conn, uid: done.append((uid, list(fake.deleted))))
+    response = client.delete("/me", headers={"X-Site-Key": "test-key"})
+    assert response.status_code == 204
+    assert done == [(7, ["7-a", "7-b"])]  # the sessions went first
+
+
+def test_a_finished_editor_session_is_deleted(client, monkeypatch):
+    fake = FakeSaver()
+    main.app.dependency_overrides[main.signed_in] = lambda: {"id": 7, "editor_on": True}
+    monkeypatch.setattr(main, "saver", lambda: fake)
+    monkeypatch.setattr(main, "editor_graph", lambda conn, ledger: None)
+    monkeypatch.setattr(main.editor, "finish", lambda graph, session, accepted:
+                        {"revised": "text", "applied": accepted})
+    response = client.post("/editor/7-abc/finish", headers={"X-Site-Key": "test-key"},
+                           json={"accepted": ["e1"]})
+    assert response.status_code == 200
+    assert fake.deleted == ["7-abc"]
+
+    def unknown(graph, session, accepted):
+        raise KeyError(session)
+
+    monkeypatch.setattr(main.editor, "finish", unknown)
+    response = client.post("/editor/7-gone/finish", headers={"X-Site-Key": "test-key"},
+                           json={"accepted": []})
+    assert response.status_code == 404
+    assert fake.deleted == ["7-abc"]  # nothing deleted for a session that didn't finish
 
 
 def test_the_editor_says_so_when_the_model_api_is_down(client, monkeypatch):

@@ -24,7 +24,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field, HttpUrl, model_validator
 
-from app import checks, spend, store
+from app import checks, sessions, spend, store
 from app.config import database_url
 from app.db import migrate
 from app.graphs import editor
@@ -41,6 +41,11 @@ def configure(conn) -> None:
     conn.execute("SET hnsw.iterative_scan = relaxed_order")
 
 
+def saver() -> PostgresSaver:
+    """The checkpointer that keeps paused editor sessions."""
+    return PostgresSaver(POOLS["graphs"])
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     url = database_url()
@@ -52,15 +57,23 @@ async def lifespan(app: FastAPI):
     POOLS["graphs"] = ConnectionPool(url, min_size=1, max_size=3, check=check, open=True,
                                      kwargs={"autocommit": True, "prepare_threshold": 0,
                                              "row_factory": dict_row})
+    saver().setup()  # the editor's paused sessions live here
     with POOLS["db"].connection() as conn:
         migrate(conn)
-    PostgresSaver(POOLS["graphs"]).setup()  # the editor's paused sessions live here
+        dropped = sessions.drop(saver(), sessions.unused_for(conn))
+    if dropped:
+        log.info("dropped %s editor sessions unused for %s days", dropped, sessions.SESSION_DAYS)
     yield
     for pool in POOLS.values():
         pool.close()
 
 
-app = FastAPI(title="Player newsroom API", lifespan=lifespan)
+# The generated API docs (/docs, /redoc, /openapi.json) would be public, so they are off
+# unless API_DOCS=1 (for local development).
+_docs = os.environ.get("API_DOCS") == "1"
+app = FastAPI(title="Player newsroom API", lifespan=lifespan,
+              docs_url="/docs" if _docs else None, redoc_url="/redoc" if _docs else None,
+              openapi_url="/openapi.json" if _docs else None)
 
 
 @app.get("/health")
@@ -142,6 +155,14 @@ def me(user: User, conn: Conn) -> dict:
     return {**user, "editor_runs_today": spend.editor_runs_today(conn, user["id"]),
             "editor_runs_per_day": spend.editor_runs_per_day(),
             "may_publish": store.may_publish(conn, user)}
+
+
+@api.delete("/me", status_code=204)
+def delete_me(user: User, conn: Conn) -> None:
+    """Delete the writer's account: their editor sessions (which hold drafts) first, then
+    the writer with their pieces, notes and votes."""
+    sessions.drop(saver(), sessions.of_user(conn, user["id"]))
+    store.delete_user(conn, user["id"])
 
 
 # --- Games and pages ---------------------------------------------------------------------------
@@ -259,8 +280,7 @@ class Choices(BaseModel):
 
 
 def editor_graph(conn, ledger: Ledger):
-    return editor.build_editor(Claude(ledger=ledger), DbSources(conn),
-                               PostgresSaver(POOLS["graphs"]))
+    return editor.build_editor(Claude(ledger=ledger), DbSources(conn), saver())
 
 
 @api.post("/editor")
@@ -292,9 +312,11 @@ def editor_finish(session: str, body: Choices, user: User, conn: Conn) -> dict:
     if not session.startswith(f"{user['id']}-"):
         raise HTTPException(404, "no such editor session")
     try:
-        return editor.finish(editor_graph(conn, Ledger(budget=0)), session, body.accepted)
+        out = editor.finish(editor_graph(conn, Ledger(budget=0)), session, body.accepted)
     except KeyError as exc:
         raise HTTPException(404, "no such editor session") from exc
+    sessions.drop(saver(), [session])  # done: the draft isn't kept
+    return out
 
 
 app.include_router(api)

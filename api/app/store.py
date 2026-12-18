@@ -45,6 +45,17 @@ def get_user(conn, user_id: int) -> dict | None:
     return row(conn, f"SELECT {USER_COLUMNS} FROM users WHERE id = %s", [user_id])
 
 
+def delete_user(conn, user_id: int) -> None:
+    """Remove a writer and everything they made: their pieces (with those pieces' notes and
+    votes) and their own votes. The AI spend log keeps its rows, without the writer's id or
+    the deleted pieces' ids, so daily spend totals stay right."""
+    with conn.transaction():
+        conn.execute("UPDATE ai_calls SET user_id = NULL WHERE user_id = %s", [user_id])
+        conn.execute("DELETE FROM votes WHERE user_id = %s", [user_id])
+        conn.execute("DELETE FROM pieces WHERE author_id = %s", [user_id])  # notes, votes cascade
+        conn.execute("DELETE FROM users WHERE id = %s", [user_id])
+
+
 def update_user(conn, user_id: int, editor_on: bool | None, industry: str | None,
                 clear_industry: bool = False) -> dict | None:
     return row(conn, f"""
