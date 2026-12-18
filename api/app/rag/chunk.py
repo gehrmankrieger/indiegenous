@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from app.config import DATA_DIR, RAW_DIR
-from app.ingest.steam import VERSION
+from app.ingest.steam import day, fetched_at, versions_of
 
 TARGET_WORDS = 200  # a passage is packed up to about this many words
 MAX_WORDS = 300  # a single block longer than this is split at sentences
@@ -185,8 +185,8 @@ def news_url(appid: int, gid: str) -> str:
 def news_passages(appid: int, game: str, item: dict[str, Any]) -> list[Passage]:
     kind = item["kind"]
     title = item.get("title") or ""
-    match = VERSION.search(title)
-    version = match.group(0) if match and kind == "patch" else None
+    named = versions_of(title)  # a dotted version first, if the title has one
+    version = named[0] if named and kind == "patch" else None
     out = []
     n = 0
     for heading, blocks in sections(clean_markup(item.get("contents") or "")):
@@ -232,9 +232,19 @@ def review_passages(appid: int, game: str, review: dict[str, Any]) -> list[Passa
     ]
 
 
-def store_passages(appid: int, store: dict[str, Any]) -> list[Passage]:
+def store_passages(appid: int, store: dict[str, Any], fetched: int | None = None) -> list[Passage]:
+    """Store facts and PC requirements. Prices change, so the facts carry the day they were
+    fetched: a note can then say "as of" that day instead of passing an old price off as
+    current."""
     game = store["name"]
-    price = (store.get("price_overview") or {}).get("final_formatted")
+    as_of = f" (as of {day(fetched)})" if fetched else ""
+    # Steam gives the price paid today, sale included: keep the usual price beside it, or
+    # "costs $29.99" would look wrong during a sale.
+    offer = store.get("price_overview") or {}
+    price = offer.get("final_formatted")
+    if offer.get("discount_percent") and offer.get("initial_formatted"):
+        price = (f"{price} on sale, {offer['discount_percent']}% off the usual price of "
+                 f"{offer['initial_formatted']}")
     if store.get("is_free"):
         price = "Free to play"
     platforms = [p for p, on in (store.get("platforms") or {}).items() if on]
@@ -251,8 +261,8 @@ def store_passages(appid: int, store: dict[str, Any]) -> list[Passage]:
     url = f"https://store.steampowered.com/app/{appid}/"
     out = [Passage(
         id=f"{appid}:store:store:0", appid=appid, game=game, kind="store", source_id="store",
-        title=f"{game} on the Steam store", url=url, published=None, version=None,
-        heading="Store facts", text=f"{game} · Steam store facts\n" + "\n".join(facts),
+        title=f"{game} on the Steam store", url=url, published=fetched, version=None,
+        heading="Store facts", text=f"{game} · Steam store facts{as_of}\n" + "\n".join(facts),
     )]
     req = store.get("pc_requirements") or {}
     if isinstance(req, dict) and (req.get("minimum") or req.get("recommended")):
@@ -261,11 +271,37 @@ def store_passages(appid: int, store: dict[str, Any]) -> list[Passage]:
         )
         out.append(Passage(
             id=f"{appid}:requirements:store:0", appid=appid, game=game, kind="requirements",
-            source_id="store", title=f"{game} PC requirements", url=url, published=None,
+            source_id="store", title=f"{game} PC requirements", url=url, published=fetched,
             version=None, heading="PC requirements",
-            text=f"{game} · PC system requirements\n{body}",
+            text=f"{game} · PC system requirements{as_of}\n{body}",
         ))
     return out
+
+
+def review_score_passage(
+    appid: int, game: str, everyone: dict[str, Any], english: dict[str, Any] | None,
+    fetched: int | None = None,
+) -> Passage:
+    """Steam's review score, over all languages and over English reviews, each labelled:
+    a claim like "over 100,000 reviews" can be true for one count and not the other."""
+
+    def line(label: str, s: dict[str, Any]) -> str:
+        total = s.get("total_reviews") or 0
+        share = round(100 * (s.get("total_positive") or 0) / total) if total else 0
+        return (f"{label}: {s.get('review_score_desc', 'no score')}, {total:,} reviews, "
+                f"{share}% positive")
+
+    as_of = f" (as of {day(fetched)})" if fetched else ""
+    lines = [line("All languages", everyone)]
+    if english:
+        lines.append(line("English reviews only", english))
+    return Passage(
+        id=f"{appid}:review_score:steam:0", appid=appid, game=game, kind="review_score",
+        source_id="steam", title=f"{game} player reviews on Steam",
+        url=f"https://store.steampowered.com/app/{appid}/#app_reviews_hash", published=fetched,
+        version=None, heading="Review score",
+        text=f"{game} · Steam player review score{as_of}\n" + "\n".join(lines),
+    )
 
 
 # --- Everything -----------------------------------------------------------------------
@@ -278,10 +314,16 @@ def build_all(raw_dir: Path = RAW_DIR) -> tuple[list[Passage], Counter]:
         appid = int(folder.name)
         store = json.loads((folder / "store.json").read_text(encoding="utf-8"))
         game = store["name"]
-        passages += store_passages(appid, store)
+        passages += store_passages(appid, store, fetched_at(folder / "store.json"))
         for item in json.loads((folder / "news.json").read_text(encoding="utf-8")):
             passages += news_passages(appid, game, item)
         reviews = json.loads((folder / "reviews.json").read_text(encoding="utf-8"))
+        score_file = folder / "review_summary_all.json"
+        if score_file.exists():
+            everyone = json.loads(score_file.read_text(encoding="utf-8"))
+            passages.append(review_score_passage(
+                appid, game, everyone, reviews["summary"], fetched_at(score_file)
+            ))
         for review in reviews["reviews"]:
             found = review_passages(appid, game, review)
             if not found:

@@ -13,5 +13,8 @@ __pycache__/
 # Downloaded Steam data and the embedding model's files (rebuilt by the scripts)
 api/data/
 
+# Eval run details (rewritten by every run)
+api/evals/results/
+
 # Claude Code's local settings for this machine
 .claude/settings.local.json

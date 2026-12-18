@@ -1,0 +1,300 @@
+"""The HTTP API, for the web site's server (never called from browsers directly).
+
+Every route but /health needs the X-Site-Key header to match SITE_API_KEY. The site signs
+writers in and passes their id in X-User-Id; the API trusts it because only the site holds
+the key.
+
+Run locally from api/:  uv run uvicorn app.main:app --reload --port 8000
+"""
+
+from __future__ import annotations
+
+import hmac
+import logging
+import os
+import uuid
+from contextlib import asynccontextmanager
+from typing import Annotated, Literal
+
+import anthropic
+from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, HTTPException
+from langgraph.checkpoint.postgres import PostgresSaver
+from pgvector.psycopg import register_vector
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
+from pydantic import BaseModel, Field, HttpUrl, model_validator
+
+from app import checks, spend, store
+from app.config import database_url
+from app.db import migrate
+from app.graphs import editor
+from app.graphs.factcheck import DbSources
+from app.llm import Claude, Ledger
+
+log = logging.getLogger(__name__)
+POOLS: dict[str, ConnectionPool] = {}
+
+
+def configure(conn) -> None:
+    register_vector(conn)
+    # One game's passages: keep walking the vector index until enough match (pgvector 0.8+).
+    conn.execute("SET hnsw.iterative_scan = relaxed_order")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    url = database_url()
+    # The database closes idle connections when it suspends, so each pool checks a
+    # connection before lending it out and replaces it if it has been closed.
+    check = ConnectionPool.check_connection
+    POOLS["db"] = ConnectionPool(url, min_size=1, max_size=6, configure=configure, check=check,
+                                 kwargs={"autocommit": True}, open=True)
+    POOLS["graphs"] = ConnectionPool(url, min_size=1, max_size=3, check=check, open=True,
+                                     kwargs={"autocommit": True, "prepare_threshold": 0,
+                                             "row_factory": dict_row})
+    with POOLS["db"].connection() as conn:
+        migrate(conn)
+    PostgresSaver(POOLS["graphs"]).setup()  # the editor's paused sessions live here
+    yield
+    for pool in POOLS.values():
+        pool.close()
+
+
+app = FastAPI(title="Player newsroom API", lifespan=lifespan)
+
+
+@app.get("/health")
+def health() -> dict:
+    return {"ok": True}
+
+
+# --- Access --------------------------------------------------------------------------------
+
+
+def site_key(x_site_key: Annotated[str | None, Header()] = None) -> None:
+    expected = os.environ.get("SITE_API_KEY")
+    if not expected:
+        raise HTTPException(503, "SITE_API_KEY is not set on the API")
+    if not x_site_key or not hmac.compare_digest(x_site_key, expected):
+        raise HTTPException(401, "bad site key")
+
+
+def db():
+    with POOLS["db"].connection() as conn:
+        yield conn
+
+
+Conn = Annotated[object, Depends(db)]
+
+
+def viewer_id(x_user_id: Annotated[int | None, Header()] = None) -> int | None:
+    return x_user_id
+
+
+def signed_in(conn: Conn, user_id: Annotated[int | None, Depends(viewer_id)]) -> dict:
+    user = store.get_user(conn, user_id) if user_id else None
+    if user is None:
+        raise HTTPException(401, "sign in first")
+    return user
+
+
+User = Annotated[dict, Depends(signed_in)]
+api = APIRouter(dependencies=[Depends(site_key)])
+
+
+# --- Writers ---------------------------------------------------------------------------------
+
+
+class SignIn(BaseModel):
+    provider: str = Field(max_length=40)
+    provider_id: str = Field(max_length=100)
+    name: str = Field(min_length=1, max_length=80)
+    avatar_url: str | None = Field(default=None, max_length=500)
+
+
+@api.post("/users")
+def sign_in(body: SignIn, conn: Conn) -> dict:
+    return store.upsert_user(conn, body.provider, body.provider_id, body.name, body.avatar_url)
+
+
+@api.get("/users/{user_id}")
+def profile(user_id: int, conn: Conn) -> dict:
+    user = store.get_user(conn, user_id)
+    if user is None:
+        raise HTTPException(404, "no such writer")
+    return {**user, "pieces": store.feed(conn, author_id=user_id, limit=50)}
+
+
+class Settings(BaseModel):
+    editor_on: bool | None = None
+    industry: str | None = Field(default=None, max_length=120)
+    clear_industry: bool = False
+
+
+@api.patch("/me")
+def settings(body: Settings, user: User, conn: Conn) -> dict:
+    industry = body.industry.strip() if body.industry and body.industry.strip() else None
+    return store.update_user(conn, user["id"], body.editor_on, industry, body.clear_industry)
+
+
+@api.get("/me")
+def me(user: User, conn: Conn) -> dict:
+    return {**user, "editor_runs_today": spend.editor_runs_today(conn, user["id"]),
+            "editor_runs_per_day": spend.editor_runs_per_day(),
+            "may_publish": store.may_publish(conn, user)}
+
+
+# --- Games and pages ---------------------------------------------------------------------------
+
+
+@api.get("/games")
+def games(conn: Conn) -> list[dict]:
+    return store.list_games(conn)
+
+
+@api.get("/games/{appid}")
+def game(appid: int, conn: Conn) -> dict:
+    page = store.game_page(conn, appid)
+    if page is None:
+        raise HTTPException(404, "no such game")
+    return page
+
+
+@api.get("/pages/{slug}")
+def page(slug: str, conn: Conn) -> dict:
+    found = store.get_page(conn, slug)
+    if found is None:
+        raise HTTPException(404, "no such page")
+    return found
+
+
+# --- Pieces ------------------------------------------------------------------------------------
+
+
+class PieceIn(BaseModel):
+    appid: int
+    kind: Literal["review", "patch", "news", "opinion"]
+    title: str = Field(min_length=3, max_length=200)
+    body: str = Field(min_length=100, max_length=30000)
+    verdict: Literal["buy", "wait", "skip"] | None = None
+    platform: str | None = Field(default=None, max_length=60)
+    version_played: str | None = Field(default=None, max_length=60)
+    patch_url: HttpUrl | None = None
+    source_urls: list[HttpUrl] = Field(default_factory=list, max_length=10)
+    rumor: bool = False
+    # The disclosure form and the AI-drafted label: required, no defaults.
+    ai_drafted: bool
+    got_free: bool
+    sponsored: bool
+    affiliate: bool
+
+    @model_validator(mode="after")
+    def fields_of_each_kind(self) -> PieceIn:
+        if self.kind == "review" and not (self.verdict and self.platform and self.version_played):
+            raise ValueError("a review needs a verdict, the platform and the version played")
+        if self.kind == "patch" and not self.patch_url:
+            raise ValueError("a patch take needs a link to the patch notes")
+        if self.kind == "news" and not self.source_urls:
+            raise ValueError("a news report needs at least one source link")
+        if self.kind != "review":
+            self.verdict = self.platform = self.version_played = None
+        return self
+
+
+def run_check(piece_id: int) -> None:
+    with POOLS["db"].connection() as conn:
+        checks.check_and_save(conn, piece_id)
+
+
+@api.post("/pieces", status_code=201)
+def publish(body: PieceIn, user: User, conn: Conn, background: BackgroundTasks) -> dict:
+    if store.row(conn, "SELECT 1 FROM games WHERE appid = %s", [body.appid]) is None:
+        raise HTTPException(422, "no such game")
+    if not store.may_publish(conn, user):
+        raise HTTPException(429, "new writers can publish one piece a day")
+    data = body.model_dump()
+    data["patch_url"] = str(body.patch_url) if body.patch_url else None
+    data["source_urls"] = [str(u) for u in body.source_urls]
+    piece_id = store.create_piece(conn, user["id"], data)
+    background.add_task(run_check, piece_id)  # fact notes run on every published piece
+    return {"id": piece_id}
+
+
+@api.get("/feed")
+def feed(conn: Conn, sort: Literal["new", "top"] = "new", limit: int = 20,
+         offset: int = 0) -> list[dict]:
+    return store.feed(conn, sort=sort, limit=max(1, min(limit, 50)), offset=max(0, offset))
+
+
+@api.get("/pieces/{piece_id}")
+def piece(piece_id: int, conn: Conn,
+          user_id: Annotated[int | None, Depends(viewer_id)] = None) -> dict:
+    found = store.get_piece(conn, piece_id, user_id)
+    if found is None:
+        raise HTTPException(404, "no such piece")
+    return found
+
+
+class VoteIn(BaseModel):
+    value: Literal[-1, 0, 1]
+
+
+@api.post("/pieces/{piece_id}/vote")
+def vote(piece_id: int, body: VoteIn, user: User, conn: Conn) -> dict:
+    if store.row(conn, "SELECT 1 FROM pieces WHERE id = %s", [piece_id]) is None:
+        raise HTTPException(404, "no such piece")
+    return {"score": store.vote(conn, piece_id, user["id"], body.value)}
+
+
+# --- The AI editor --------------------------------------------------------------------------------
+
+
+class EditorIn(BaseModel):
+    appid: int
+    body: str = Field(min_length=100, max_length=30000)
+
+
+class Choices(BaseModel):
+    accepted: list[str] = Field(default_factory=list, max_length=50)
+
+
+def editor_graph(conn, ledger: Ledger):
+    return editor.build_editor(Claude(ledger=ledger), DbSources(conn),
+                               PostgresSaver(POOLS["graphs"]))
+
+
+@api.post("/editor")
+def editor_start(body: EditorIn, user: User, conn: Conn) -> dict:
+    if not user["editor_on"]:
+        raise HTTPException(403, "the AI editor is off in your settings")
+    if spend.editor_runs_today(conn, user["id"]) >= spend.editor_runs_per_day():
+        raise HTTPException(429, "editor limit for today reached")
+    if not os.environ.get("ANTHROPIC_API_KEY") or not spend.under_daily_budget(conn):
+        raise HTTPException(503, "AI help is paused for today; publishing still works")
+    game_row = store.row(conn, "SELECT name FROM games WHERE appid = %s", [body.appid])
+    if game_row is None:
+        raise HTTPException(422, "no such game")
+    ledger = Ledger(budget=spend.RUN_BUDGET)
+    session = f"{user['id']}-{uuid.uuid4().hex}"
+    try:
+        paused = editor.start(editor_graph(conn, ledger), body.body, body.appid,
+                              game_row["name"], session=session)
+    except anthropic.APIError as exc:
+        raise HTTPException(503, "AI help is unavailable right now; publishing still works") \
+            from exc
+    finally:
+        spend.record(conn, ledger.calls, "editor", user["id"])
+    return paused
+
+
+@api.post("/editor/{session}/finish")
+def editor_finish(session: str, body: Choices, user: User, conn: Conn) -> dict:
+    if not session.startswith(f"{user['id']}-"):
+        raise HTTPException(404, "no such editor session")
+    try:
+        return editor.finish(editor_graph(conn, Ledger(budget=0)), session, body.accepted)
+    except KeyError as exc:
+        raise HTTPException(404, "no such editor session") from exc
+
+
+app.include_router(api)

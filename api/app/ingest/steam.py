@@ -15,6 +15,7 @@ import json
 import re
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,9 @@ NEWS_URL = "https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/"
 # inside one input_json parameter, and the options are numbers (Valve's docs, read
 # 2026-12-18).
 REVIEWS_URL = "https://api.steampowered.com/IUserReviewsService/GetAppReviews/v1/"
+# The store's review chart: recommendations up and down per month over the game's life, in
+# every language. Public, no key.
+HISTOGRAM_URL = "https://store.steampowered.com/appreviewhistogram/{appid}"
 
 FILTER_HELPFUL = 0  # most helpful first
 FILTER_RECENT = 1  # newest first
@@ -39,8 +43,21 @@ PURCHASE_ALL = 1  # bought on Steam or elsewhere
 
 # An announcement is a patch note when Steam tags it so, or when its title carries a
 # version number or a patch word. Big patch posts often lack the tag (seen on Helldivers 2).
-VERSION = re.compile(r"\b\d+\.\d+(?:\.\d+)*\b")
+# A version may end in one lowercase letter, as Balatro's do ("1.0.1f").
+VERSION = re.compile(r"\b\d+\.\d+(?:\.\d+)*[a-z]?\b")
 PATCH_WORDS = re.compile(r"\b(patch|hotfix|update notes|changelog|bug ?fix(es)?)\b", re.I)
+# Some games number their releases instead: "Hotfix #36", "Patch 8", "Update 12". Up to
+# three digits, so a year ("Update 2026") is not read as one.
+NUMBERED = re.compile(r"\b(hot[- ]?fix|patch|update)\s*#?\s*(\d{1,3})\b(?![.\d])", re.I)
+
+
+def versions_of(text: str) -> list[str]:
+    """Versions a title or question names, in order: dotted ones ("8.0.1") as written,
+    numbered releases as "hotfix 36", "patch 8" or "update 12"."""
+    found = VERSION.findall(text)
+    for word, number in NUMBERED.findall(text):
+        found.append(f"{re.sub(r'[- ]', '', word.lower())} {int(number)}")
+    return list(dict.fromkeys(found))
 
 
 class SteamError(Exception):
@@ -140,14 +157,74 @@ def fetch_reviews(
     return {"summary": summary, "reviews": list(found.values())}
 
 
+def fetch_review_summary(client: SteamClient, appid: int) -> dict[str, Any]:
+    """Steam's score over reviews in every language. fetch_reviews asks for English reviews,
+    so its summary counts English ones only (Hades II: 71,639 of 126,733)."""
+    query = {
+        "appid": appid,
+        "filter": FILTER_RECENT,
+        "languages": ["all"],
+        "num_per_page": 1,
+        "cursor": "*",
+        "review_type": REVIEW_TYPE_ALL,
+        "purchase_type": PURCHASE_ALL,
+    }
+    body = client.get_json(REVIEWS_URL, {"input_json": json.dumps(query)})["response"]
+    summary = body.get("query_summary") or {}
+    if "total_reviews" not in summary:
+        raise SteamError(f"no review summary for app {appid}")
+    return summary
+
+
+def fetch_histogram(client: SteamClient, appid: int) -> list[dict[str, Any]]:
+    """Recommendations up and down per month, oldest first: [{month, up, down}, ...].
+    For some games Steam counts by week instead; each week is added to the month it starts
+    in."""
+    body = client.get_json(HISTOGRAM_URL.format(appid=appid),
+                           {"l": "english", "review_score_preference": 0})
+    results = body.get("results") or {}
+    if not body.get("success") or results.get("rollup_type") not in ("month", "week"):
+        raise SteamError(f"no review chart for app {appid}")
+    months: dict[str, dict[str, Any]] = {}
+    for r in results.get("rollups") or []:
+        month = datetime.fromtimestamp(r["date"], UTC).strftime("%Y-%m")
+        row = months.setdefault(month, {"month": month, "up": 0, "down": 0})
+        row["up"] += r["recommendations_up"]
+        row["down"] += r["recommendations_down"]
+    return sorted(months.values(), key=lambda r: r["month"])
+
+
+FETCHED_FILE = "fetched.json"  # per game folder: file name -> when it was downloaded
+
+
 def cached(path: Path, fetch: Callable[[], Any], refresh: bool) -> Any:
-    """Read ``path`` if it exists (and ``refresh`` is off); otherwise fetch and save."""
+    """Read ``path`` if it exists (and ``refresh`` is off); otherwise fetch, save, and note
+    when it was fetched, so passages can say "as of" a date."""
     if path.exists() and not refresh:
         return json.loads(path.read_text(encoding="utf-8"))
     data = fetch()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    log = path.parent / FETCHED_FILE
+    times = json.loads(log.read_text(encoding="utf-8")) if log.exists() else {}
+    times[path.name] = int(time.time())
+    log.write_text(json.dumps(times, indent=1), encoding="utf-8")
     return data
+
+
+def fetched_at(path: Path) -> int:
+    """When ``path`` was downloaded (unix seconds): from the folder's log, or for files saved
+    before the log existed, the file's own modification time."""
+    log = path.parent / FETCHED_FILE
+    if log.exists():
+        times = json.loads(log.read_text(encoding="utf-8"))
+        if path.name in times:
+            return int(times[path.name])
+    return int(path.stat().st_mtime)
+
+
+def day(timestamp: int) -> str:
+    return datetime.fromtimestamp(timestamp, UTC).strftime("%Y-%m-%d")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -159,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
     client = SteamClient()
     appids = args.only or list(GAMES)
     print(f"{'appid':>8}  {'name on Steam':30} {'match':5} {'patch':>5} {'other':>5} "
-          f"{'reviews':>7}  Steam's score")
+          f"{'reviews':>7}  Steam's score (all languages)")
     failures = 0
     for appid in appids:
         folder = RAW_DIR / str(appid)
@@ -169,6 +246,13 @@ def main(argv: list[str] | None = None) -> int:
             reviews = cached(
                 folder / "reviews.json", partial(fetch_reviews, client, appid), args.refresh
             )
+            summary = cached(
+                folder / "review_summary_all.json",
+                partial(fetch_review_summary, client, appid),
+                args.refresh,
+            )
+            cached(folder / "review_histogram.json", partial(fetch_histogram, client, appid),
+                   args.refresh)
         except (httpx.HTTPError, SteamError) as exc:
             failures += 1
             print(f"{appid:>8}  FAILED: {exc}")
@@ -176,7 +260,6 @@ def main(argv: list[str] | None = None) -> int:
         expected = GAMES.get(appid)
         match = "yes" if expected is None or same_name(store["name"], expected) else "NO"
         patches = sum(1 for item in news if item["kind"] == "patch")
-        summary = reviews["summary"] or {}
         score = f"{summary.get('review_score_desc', '?')} ({summary.get('total_reviews', '?')})"
         print(f"{appid:>8}  {store['name'][:30]:30} {match:5} {patches:>5} "
               f"{len(news) - patches:>5} {len(reviews['reviews']):>7}  {score}")

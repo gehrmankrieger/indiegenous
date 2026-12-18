@@ -4,8 +4,8 @@ costs, nothing leaves the machine, 67 MB of model files (kept in data/models/).
 
 Questions and passages go through the same model. For this model fastembed embeds both the
 same way (checked 2026-12-18: same text, similarity 1.000). The model's makers suggest an
-optional instruction before short questions (QUERY_INSTRUCTION); whether it helps here is
-not yet measured, so it is a switch, off by default.
+optional instruction before short questions (QUERY_INSTRUCTION). It is a switch here, and
+search turns it on: it raised recall in the search checks (evals/run_evals.py).
 
 Scores are only comparable as a ranking: this model puts unrelated texts near 0.45, not 0.
 

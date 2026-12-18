@@ -1,0 +1,81 @@
+"""The API's access rules and the publish form, without a database."""
+
+from __future__ import annotations
+
+import anthropic
+import httpx2
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from app import main
+from app.main import PieceIn
+
+BODY = "A long enough piece body. " * 5
+DISCLOSED = {"ai_drafted": False, "got_free": False, "sponsored": False, "affiliate": False}
+
+
+@pytest.fixture
+def client(monkeypatch):
+    monkeypatch.setenv("SITE_API_KEY", "test-key")
+    main.app.dependency_overrides[main.db] = lambda: None  # no database in these tests
+    yield TestClient(main.app)  # not entered: the lifespan (pools) doesn't run
+    main.app.dependency_overrides.clear()
+
+
+def test_health_needs_no_key(client):
+    assert client.get("/health").json() == {"ok": True}
+
+
+def test_every_other_route_needs_the_site_key(client):
+    assert client.get("/feed").status_code == 401
+    assert client.get("/feed", headers={"X-Site-Key": "wrong"}).status_code == 401
+
+
+def test_publishing_needs_a_signed_in_writer(client):
+    response = client.post("/pieces", headers={"X-Site-Key": "test-key"},
+                           json={"appid": 1, "kind": "opinion", "title": "Hi", "body": BODY,
+                                 **DISCLOSED})
+    assert response.status_code == 401
+
+
+def test_no_site_key_configured_means_closed(client, monkeypatch):
+    monkeypatch.delenv("SITE_API_KEY")
+    assert client.get("/feed", headers={"X-Site-Key": ""}).status_code == 503
+
+
+def test_the_editor_says_so_when_the_model_api_is_down(client, monkeypatch):
+    def unreachable(*_args, **_kwargs):
+        raise anthropic.APIConnectionError(
+            request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages"))
+
+    recorded = []
+    main.app.dependency_overrides[main.signed_in] = lambda: {"id": 7, "editor_on": True}
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(main.spend, "editor_runs_today", lambda conn, uid: 0)
+    monkeypatch.setattr(main.spend, "under_daily_budget", lambda conn: True)
+    monkeypatch.setattr(main.spend, "record", lambda *args, **kwargs: recorded.append(args))
+    monkeypatch.setattr(main.store, "row", lambda *args: {"name": "A game"})
+    monkeypatch.setattr(main, "editor_graph", lambda conn, ledger: None)
+    monkeypatch.setattr(main.editor, "start", unreachable)
+    response = client.post("/editor", headers={"X-Site-Key": "test-key"},
+                           json={"appid": 1, "body": BODY})
+    assert response.status_code == 503
+    assert "publishing still works" in response.json()["detail"]
+    assert recorded  # what the run spent before the error is still saved
+
+
+def test_each_kind_needs_its_fields():
+    with pytest.raises(ValidationError, match="verdict"):
+        PieceIn(appid=1, kind="review", title="Review", body=BODY, **DISCLOSED)
+    with pytest.raises(ValidationError, match="patch notes"):
+        PieceIn(appid=1, kind="patch", title="Patch", body=BODY, **DISCLOSED)
+    with pytest.raises(ValidationError, match="source link"):
+        PieceIn(appid=1, kind="news", title="News", body=BODY, **DISCLOSED)
+    ok = PieceIn(appid=1, kind="opinion", title="Take", body=BODY, verdict="buy", **DISCLOSED)
+    assert ok.verdict is None  # only reviews carry a verdict
+
+
+def test_the_disclosure_form_has_no_defaults():
+    with pytest.raises(ValidationError):
+        PieceIn(appid=1, kind="opinion", title="Take", body=BODY)

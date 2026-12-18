@@ -8,7 +8,9 @@ from app.rag.chunk import (
     news_passages,
     pack,
     review_passages,
+    review_score_passage,
     sections,
+    store_passages,
     words,
 )
 
@@ -86,6 +88,14 @@ def test_patch_passages_carry_their_context():
     assert crash.url == "https://store.steampowered.com/news/app/553850/view/99"
 
 
+def test_a_numbered_hotfix_is_its_version():
+    item = {"gid": "7", "title": "Hotfix #36 Now Live!", "kind": "patch",
+            "date": 1797296825, "contents": "- Fixed several crashes."}
+    assert {p.version for p in news_passages(1086940, "Baldur's Gate 3", item)} == {"hotfix 36"}
+    item = {**item, "title": "Hotfix #36 roundup", "kind": "announcement"}
+    assert {p.version for p in news_passages(1086940, "Baldur's Gate 3", item)} == {None}
+
+
 def test_reviews_get_a_header_and_short_ones_are_skipped():
     review = {"recommendationid": "123", "review": "Runs great on the Deck after the patch, "
               "no more stutter in the big fights.", "voted_up": True, "votes_up": 4,
@@ -95,3 +105,30 @@ def test_reviews_get_a_header_and_short_ones_are_skipped():
     assert out[0].text.startswith("Hades II · player review · recommended · 10.0 hours")
     assert out[0].meta["hours_at_review"] == 10.0
     assert review_passages(1145350, "Hades II", {**review, "review": "good game"}) == []
+
+
+def test_store_facts_say_when_they_were_fetched():
+    store = {"name": "Hades II", "price_overview": {"final_formatted": "$29.99"},
+             "release_date": {"date": "25 Sep, 2025"}, "developers": ["Supergiant Games"]}
+    facts = store_passages(1145350, store, fetched=1797552000)[0]  # 2026-12-18 UTC
+    assert facts.text.startswith("Hades II · Steam store facts (as of 2026-12-18)")
+    assert "Price on Steam (US): $29.99" in facts.text
+    assert facts.published == 1797552000
+
+
+def test_a_sale_price_keeps_the_usual_price_beside_it():
+    store = {"name": "Hades II", "price_overview": {
+        "final_formatted": "$17.99", "initial_formatted": "$29.99", "discount_percent": 40}}
+    facts = store_passages(1145350, store)[0]
+    assert "Price on Steam (US): $17.99 on sale, 40% off the usual price of $29.99" in facts.text
+
+
+def test_review_score_keeps_both_counts_apart():
+    everyone = {"review_score_desc": "Overwhelmingly Positive", "total_reviews": 126733,
+                "total_positive": 121330}
+    english = {"review_score_desc": "Overwhelmingly Positive", "total_reviews": 71639,
+               "total_positive": 69342}
+    p = review_score_passage(1145350, "Hades II", everyone, english, fetched=1797552000)
+    assert p.id == "1145350:review_score:steam:0"
+    assert "All languages: Overwhelmingly Positive, 126,733 reviews, 96% positive" in p.text
+    assert "English reviews only: Overwhelmingly Positive, 71,639 reviews, 97% positive" in p.text

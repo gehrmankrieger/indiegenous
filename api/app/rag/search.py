@@ -16,10 +16,12 @@ import argparse
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 
 import psycopg
 
 from app.db import connect
+from app.ingest.steam import versions_of
 from app.rag.embed import embed_query
 
 K = 60  # the RRF constant: dampens the gap between rank 1 and rank 2
@@ -34,6 +36,7 @@ class Hit:
     heading: str | None
     url: str
     text: str
+    published: datetime | None = None
     score: float = 0.0
     ranks: dict[str, int] = field(default_factory=dict)  # {"keyword": 3, "vector": 1}
 
@@ -79,28 +82,61 @@ def keyword_ids(conn: psycopg.Connection, query: str, appid=None, kinds=None,
     return [row[0] for row in conn.execute(sql, [query, *params, limit])]
 
 
-def vector_ids(conn: psycopg.Connection, query: str, appid=None, kinds=None,
+def vector_ids(conn: psycopg.Connection, vector, appid=None, kinds=None,
                limit: int = CANDIDATES) -> list[str]:
     where, params = _filters(appid, kinds)
     sql = f"SELECT id FROM passages WHERE {where} ORDER BY embedding <=> %s LIMIT %s"
-    return [row[0] for row in conn.execute(sql, [*params, embed_query(query), limit])]
+    return [row[0] for row in conn.execute(sql, [*params, vector, limit])]
+
+
+def versions_in(text: str) -> list[str]:
+    """Versions named in a question: "8.0.1", "Ver. 1.043" -> ["8.0.1"], ["1.043"];
+    "Hotfix #36" -> ["hotfix 36"], as passages store them."""
+    return versions_of(text)
+
+
+def version_ids(conn: psycopg.Connection, vector, versions: Sequence[str], appid=None,
+                kinds=None, limit: int = CANDIDATES) -> list[str]:
+    """Passages from the named versions, closest in meaning first. A version matches itself
+    and anything under it ("1.043" matches "1.043.00.00"), as writers shorten versions."""
+    where, params = _filters(appid, kinds)
+    sql = (f"SELECT id FROM passages WHERE {where} "
+           "AND (version = ANY(%s) OR version LIKE ANY(%s)) "
+           "ORDER BY embedding <=> %s LIMIT %s")
+    patterns = [f"{v}.%" for v in versions]
+    return [row[0] for row in conn.execute(sql, [*params, list(versions), patterns, vector,
+                                                 limit])]
 
 
 def fetch(conn: psycopg.Connection, ids: Sequence[str]) -> dict[str, Hit]:
     rows = conn.execute(
-        "SELECT id, kind, title, heading, url, text FROM passages WHERE id = ANY(%s)",
+        "SELECT id, kind, title, heading, url, text, published FROM passages "
+        "WHERE id = ANY(%s)",
         [list(ids)],
     )
     return {r[0]: Hit(*r) for r in rows}
 
 
 def search(conn: psycopg.Connection, query: str, *, appid: int | None = None,
-           kinds: Sequence[str] | None = None, k: int = 8, mode: str = "hybrid") -> list[Hit]:
+           kinds: Sequence[str] | None = None, k: int = 8, mode: str = "hybrid",
+           boost_versions: bool = True, instruction: bool = True) -> list[Hit]:
+    """Top ``k`` passages for ``query``.
+
+    boost_versions: when the query names a version, passages from that version form a third
+    ranked list in the fusion. A boost, not a filter: "8.0.1 fixed X" can only be shown
+    wrong by finding the 8.0.0 passage that fixed X.
+    instruction: embed the query with the model's search instruction (embed.py).
+    Both are on by default: each raised recall in the search checks (evals/run_evals.py).
+    """
     rankings: dict[str, list[str]] = {}
     if mode in ("hybrid", "keyword"):
         rankings["keyword"] = keyword_ids(conn, query, appid, kinds)
     if mode in ("hybrid", "vector"):
-        rankings["vector"] = vector_ids(conn, query, appid, kinds)
+        vector = embed_query(query, instruction=instruction)
+        rankings["vector"] = vector_ids(conn, vector, appid, kinds)
+        versions = versions_in(query) if boost_versions else []
+        if versions:
+            rankings["version"] = version_ids(conn, vector, versions, appid, kinds)
     fused = rrf(rankings)[:k]
     found = fetch(conn, [pid for pid, _, _ in fused])
     hits = []
