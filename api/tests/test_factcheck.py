@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime
 
+from app.graphs import factcheck
 from app.graphs.factcheck import (
     ExtractedClaim,
     Extraction,
@@ -15,7 +16,7 @@ from app.graphs.factcheck import (
     page_date,
     web_hits,
 )
-from app.llm import ModelError, WebCitation, WebFindings
+from app.llm import BudgetExceeded, ModelError, WebCitation, WebFindings
 from app.rag.search import Hit
 
 STORE = Hit(id="1:store:store:0", kind="store", title="Game on the Steam store",
@@ -212,3 +213,35 @@ def test_find_span_forgives_only_case_spacing_and_quote_style():
     assert find_span(text, "notes say") == 9
     assert find_span(text, "Fixed every crash") == -1
     assert find_span(text, "") == -1
+
+
+class SpentModel(FakeModel):
+    """The budget runs out after ``allowed`` calls."""
+
+    def __init__(self, allowed):
+        super().__init__(GOOD)
+        self.allowed = allowed
+
+    def _spend(self):
+        if self.allowed == 0:
+            raise BudgetExceeded("budget of $0.15 spent")
+        self.allowed -= 1
+
+    def parse(self, step, *args, **kwargs):
+        self._spend()
+        return super().parse(step, *args, **kwargs)
+
+    def search_web(self, step, *args, **kwargs):
+        self._spend()
+        return super().search_web(step, *args, **kwargs)
+
+
+def test_a_spent_budget_keeps_the_finished_claims(monkeypatch):
+    monkeypatch.setattr(factcheck, "MAX_CONCURRENCY", 1)  # a fixed order, to count calls
+    for allowed in (1, 2, 3, 4):  # extract, then 0 to 3 more calls
+        out = check_piece(PIECE, 1, SpentModel(allowed), FakeSources())
+        assert len(out["results"]) == 3
+        assert "budget" in result_for(out, HIRING).error  # news waits until last
+        done = [r for r in out["results"] if r.verdict != "not_checked"]
+        assert len(done) == min(allowed - 1, 2)
+        assert len(out["notes"]) == sum(r.verdict == "contradicted" for r in done)

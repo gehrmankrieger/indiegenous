@@ -1,3 +1,4 @@
+import { NoteReply } from "@/components/NoteReply";
 import type { Note } from "@/lib/api";
 
 type Paragraph = { start: number; text: string };
@@ -10,8 +11,8 @@ function paragraphs(body: string): Paragraph[] {
 }
 
 /** The writer's text, unchanged, with each fact note under the paragraph its claim is in
- *  and the claim itself highlighted. */
-export function PieceBody({ body, notes }: { body: string; notes: Note[] }) {
+ *  and the claim itself highlighted. ``mine``: the reader wrote it, and can reply to notes. */
+export function PieceBody({ body, notes, mine: own }: { body: string; notes: Note[]; mine: boolean }) {
   return (
     <div className="space-y-5 leading-[1.8]">
       {paragraphs(body).map((p) => {
@@ -39,7 +40,7 @@ export function PieceBody({ body, notes }: { body: string; notes: Note[] }) {
             <p className="whitespace-pre-line">{parts}</p>
             {mine.map((n) => (
               <aside
-                key={`note-${n.start}`}
+                key={`note-${n.id}`}
                 className="mt-3 rounded-r-lg border-l-4 border-wait bg-wait/10 px-4 py-3 text-sm leading-relaxed"
               >
                 <span className="kicker mr-2 text-wait">Fact note</span>
@@ -49,6 +50,7 @@ export function PieceBody({ body, notes }: { body: string; notes: Note[] }) {
                     source ↗
                   </a>
                 )}
+                <NoteReply note={n} canReply={own} />
               </aside>
             ))}
           </div>

@@ -36,7 +36,7 @@ from langgraph.types import Send
 from pydantic import BaseModel, Field
 
 from app.graphs import prompts
-from app.llm import Model, ModelError, WebFindings
+from app.llm import BudgetExceeded, Model, ModelError, WebFindings
 from app.rag import search as rag
 from app.rag.search import Hit
 
@@ -271,7 +271,7 @@ def build(model: Model, sources: Sources):
                 "search", prompts.SEARCH_SYSTEM,
                 prompts.search_user(state["game"], claim.text, claim.standalone),
                 max_uses=MAX_SEARCHES)
-        except ModelError as exc:
+        except (ModelError, BudgetExceeded) as exc:
             return {"hits": [], "error": str(exc)}
         return {"hits": web_hits(found), "queries": [claim.standalone]}
 
@@ -289,7 +289,7 @@ def build(model: Model, sources: Sources):
                 prompts.judge_user(state["game"], claim.text, claim.standalone, hits),
                 effort=JUDGE_EFFORT, max_tokens=4000,
             )
-        except ModelError as exc:
+        except (ModelError, BudgetExceeded) as exc:
             return {"judgement": None, "error": str(exc)}
         return {"judgement": judgement, "error": None}
 
@@ -340,7 +340,7 @@ def build(model: Model, sources: Sources):
                                      tried, [h.title for h in state.get("hits", [])]),
                 max_tokens=2000,
             ).query.strip()
-        except ModelError:
+        except (ModelError, BudgetExceeded):
             return {"stop": True}
         if not new or new.lower() in {q.lower() for q in tried}:
             return {"stop": True}
@@ -392,8 +392,11 @@ def build(model: Model, sources: Sources):
     def fan_out(state: PieceState):
         if not state["kept"]:
             return "notes"
+        # News last: web searches cost the most. If the budget runs out, the claims left are
+        # marked not checked and every finished one keeps its result.
+        kept = sorted(state["kept"], key=lambda item: item["claim"].kind == "news")
         return [Send("check", {**item, "appid": state["appid"], "game": state["game"]})
-                for item in state["kept"]]
+                for item in kept]
 
     def check(task: ClaimState) -> dict:
         return {"results": [claim_graph.invoke(task)["result"]]}

@@ -227,6 +227,18 @@ def day(timestamp: int) -> str:
     return datetime.fromtimestamp(timestamp, UTC).strftime("%Y-%m-%d")
 
 
+def fetch_game(client: SteamClient, appid: int, folder: Path, refresh: bool = False) -> tuple:
+    """Everything about one game, saved in ``folder``: (store, news, reviews, summary)."""
+    def get(name: str, fetch: Callable[[SteamClient, int], Any]) -> Any:
+        return cached(folder / name, partial(fetch, client, appid), refresh)
+
+    found = (get("store.json", fetch_store), get("news.json", fetch_news),
+             get("reviews.json", fetch_reviews),
+             get("review_summary_all.json", fetch_review_summary))
+    get("review_histogram.json", fetch_histogram)
+    return found
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Fetch Steam data into data/raw/.")
     parser.add_argument("--refresh", action="store_true", help="ignore the cache, fetch again")
@@ -241,18 +253,7 @@ def main(argv: list[str] | None = None) -> int:
     for appid in appids:
         folder = RAW_DIR / str(appid)
         try:
-            store = cached(folder / "store.json", partial(fetch_store, client, appid), args.refresh)
-            news = cached(folder / "news.json", partial(fetch_news, client, appid), args.refresh)
-            reviews = cached(
-                folder / "reviews.json", partial(fetch_reviews, client, appid), args.refresh
-            )
-            summary = cached(
-                folder / "review_summary_all.json",
-                partial(fetch_review_summary, client, appid),
-                args.refresh,
-            )
-            cached(folder / "review_histogram.json", partial(fetch_histogram, client, appid),
-                   args.refresh)
+            store, news, reviews, summary = fetch_game(client, appid, folder, args.refresh)
         except (httpx.HTTPError, SteamError) as exc:
             failures += 1
             print(f"{appid:>8}  FAILED: {exc}")

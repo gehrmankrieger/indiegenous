@@ -20,7 +20,7 @@ function CheckStatus({ piece }: { piece: Piece }) {
       : piece.check_status === "failed"
         ? "The fact check couldn't finish for this piece."
         : count === 0
-          ? "Fact-checked: no claim conflicts with the sources found."
+          ? "Fact-checked: no checked claim conflicts with the sources found."
           : `Fact-checked: ${count} note${count === 1 ? "" : "s"} above, each with its source.`;
   return (
     <div className="flex items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3 text-sm">
@@ -28,7 +28,11 @@ function CheckStatus({ piece }: { piece: Piece }) {
         aria-hidden
         className={`h-2.5 w-2.5 shrink-0 rounded-full ${piece.check_status === "done" ? "bg-buy" : piece.check_status === "pending" ? "animate-pulse bg-wait" : "bg-skip"}`}
       />
-      <span className="text-fg/85">{text}</span>
+      <span className="text-fg/85">
+        {text}
+        {piece.check_status === "done" && piece.unchecked > 0 &&
+          ` ${piece.unchecked} claim${piece.unchecked === 1 ? "" : "s"} couldn't be checked.`}
+      </span>
       {piece.check_status === "pending" && <CheckPoller />}
     </div>
   );
@@ -44,6 +48,7 @@ async function PieceView({ params }: { params: PageProps<"/pieces/[id]">["params
     if (err instanceof ApiError && err.status === 404) notFound();
     throw err;
   }
+  const mine = uid === piece.author_id;
   return (
     <article>
       <header className="relative overflow-hidden rounded-2xl border border-line bg-surface">
@@ -68,8 +73,18 @@ async function PieceView({ params }: { params: PageProps<"/pieces/[id]">["params
               </Link>
               <span className="text-muted">
                 <time dateTime={piece.published_at}>{day(piece.published_at)}</time>
+                {piece.edited_at && (
+                  <>
+                    {" "}· edited <time dateTime={piece.edited_at}>{day(piece.edited_at)}</time>
+                  </>
+                )}
               </span>
               <Labels piece={piece} />
+              {mine && (
+                <Link href={`/pieces/${piece.id}/edit`} className="btn btn-ghost px-3 py-1 text-xs">
+                  Edit
+                </Link>
+              )}
             </div>
           </div>
         </div>
@@ -109,7 +124,7 @@ async function PieceView({ params }: { params: PageProps<"/pieces/[id]">["params
         )}
 
         <div className="text-[1.0625rem] text-fg/90">
-          <PieceBody body={piece.body} notes={piece.notes_list} />
+          <PieceBody body={piece.body} notes={piece.notes_list} mine={mine} />
         </div>
 
         <div className="mt-10 space-y-6">

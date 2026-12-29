@@ -30,7 +30,7 @@ from pydantic import BaseModel, Field
 
 from app.graphs import factcheck, prompts
 from app.graphs.factcheck import Sources, find_span
-from app.llm import Model, ModelError
+from app.llm import BudgetExceeded, Model, ModelError
 
 EDIT_EFFORT: str | None = None
 MAX_EDITS = 12
@@ -146,7 +146,7 @@ def build_editor(model: Model, sources: Sources, checkpointer: Any):
             reply = model.parse("edit", EditorReply, prompts.EDITOR_SYSTEM,
                                 prompts.editor_user(state["game"], state["piece"]),
                                 effort=EDIT_EFFORT, max_tokens=8000)
-        except ModelError as exc:
+        except (ModelError, BudgetExceeded) as exc:
             return {"edits": [], "rejected": [], "headlines": [], "tags": [],
                     "error": str(exc)}
         kept, rejected = screen_edits(state["piece"], reply.edits)
@@ -159,7 +159,7 @@ def build_editor(model: Model, sources: Sources, checkpointer: Any):
                 {"piece": state["piece"], "appid": state["appid"], "game": state["game"],
                  "results": []},
                 config={"max_concurrency": factcheck.MAX_CONCURRENCY})
-        except ModelError as exc:
+        except (ModelError, BudgetExceeded) as exc:
             return {"flags": [{"error": str(exc)}]}
         notes = {n.start: n for n in out.get("notes", [])}
         return {"flags": [

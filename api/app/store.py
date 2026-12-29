@@ -13,6 +13,8 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from app.graphs.factcheck import find_span
+
 NEW_WRITER_DAYS = 30  # new writers publish at most one piece a day for this long
 FACT_LINE = re.compile(r"^([A-Za-z][^:]{0,40}): (.*)$")  # "Price on Steam (US): $29.99"
 
@@ -68,11 +70,10 @@ def update_user(conn, user_id: int, editor_on: bool | None, industry: str | None
 def may_publish(conn, user: dict) -> bool:
     """New writers (first 30 days) publish one piece a day."""
     recent = row(conn, """
-        SELECT (now() - %s::timestamptz) < make_interval(days => %s) AS new,
-               (SELECT count(*) FROM pieces WHERE author_id = %s
-                  AND published_at > now() - interval '1 day') AS today""",
-        [user["created_at"], NEW_WRITER_DAYS, user["id"]])
-    return not (recent["new"] and recent["today"] >= 1)
+        SELECT created_at > now() - make_interval(days => %s) AS new,
+               coalesce(last_published_at > now() - interval '1 day', false) AS today
+        FROM users WHERE id = %s""", [NEW_WRITER_DAYS, user["id"]])
+    return not (recent["new"] and recent["today"])
 
 
 # --- Pieces ---------------------------------------------------------------------------------------
@@ -85,15 +86,48 @@ PIECE_FIELDS = ("appid", "kind", "title", "body", "verdict", "platform", "versio
 def create_piece(conn, author_id: int, data: dict) -> int:
     columns = ", ".join(("author_id", *PIECE_FIELDS))
     marks = ", ".join(["%s"] * (len(PIECE_FIELDS) + 1))
-    found = row(conn, f"INSERT INTO pieces ({columns}) VALUES ({marks}) RETURNING id",
-                [author_id, *(data.get(f) for f in PIECE_FIELDS)])
+    with conn.transaction():
+        found = row(conn, f"INSERT INTO pieces ({columns}) VALUES ({marks}) RETURNING id",
+                    [author_id, *(data.get(f) for f in PIECE_FIELDS)])
+        conn.execute("UPDATE users SET last_published_at = now() WHERE id = %s", [author_id])
     return found["id"]
+
+
+def update_piece(conn, piece_id: int, data: dict) -> bool:
+    """Save a writer's edit; returns whether the text changed and needs a new fact check.
+
+    Until that check is done, notes on claims still in the text stay, so an edit can't hide
+    a note it didn't deal with. Notes on claims that are gone go with them."""
+    with conn.transaction():
+        old = row(conn, f"SELECT {', '.join(PIECE_FIELDS)} FROM pieces WHERE id = %s FOR UPDATE",
+                  [piece_id])
+        if old is None or all(old[f] == data.get(f) for f in PIECE_FIELDS):
+            return False
+        sets = ", ".join(f"{f} = %s" for f in PIECE_FIELDS)
+        conn.execute(f"UPDATE pieces SET {sets}, edited_at = now() WHERE id = %s",
+                     [*(data.get(f) for f in PIECE_FIELDS), piece_id])
+        if old["body"] == data["body"]:
+            return False
+        conn.execute("UPDATE pieces SET revision = revision + 1, check_status = 'pending' "
+                     "WHERE id = %s", [piece_id])
+        for note in rows(conn, "SELECT id, claim FROM notes WHERE piece_id = %s", [piece_id]):
+            start = find_span(data["body"], note["claim"])
+            if start < 0:
+                conn.execute("DELETE FROM notes WHERE id = %s", [note["id"]])
+            else:
+                conn.execute("UPDATE notes SET start = %s WHERE id = %s", [start, note["id"]])
+    return True
+
+
+def delete_piece(conn, piece_id: int) -> None:
+    """Remove a piece with its notes, replies and votes."""
+    conn.execute("DELETE FROM pieces WHERE id = %s", [piece_id])
 
 
 LIST_COLUMNS = """
     p.id, p.appid, g.name AS game, p.kind, p.title, left(p.body, 280) AS excerpt, p.verdict,
     p.rumor, p.ai_drafted, p.got_free, p.sponsored, p.affiliate, p.check_status,
-    p.published_at, u.id AS author_id, u.name AS author, u.avatar_url AS author_avatar,
+    p.published_at, p.edited_at, u.id AS author_id, u.name AS author, u.avatar_url AS author_avatar,
     u.industry AS author_industry,
     coalesce((SELECT sum(value) FROM votes v WHERE v.piece_id = p.id), 0)::int AS score,
     (SELECT count(*) FROM notes n WHERE n.piece_id = p.id)::int AS notes
@@ -131,22 +165,55 @@ def get_piece(conn, piece_id: int, viewer_id: int | None = None) -> dict | None:
     if piece is None:
         return None
     piece["notes_list"] = rows(conn, """
-        SELECT claim, start, text, url FROM notes WHERE piece_id = %s ORDER BY start""",
-        [piece_id])
+        SELECT id, claim, start, text, url, reply, reply_url, replied_at
+        FROM notes WHERE piece_id = %s ORDER BY start, id""", [piece_id])
+    found = (piece["check_results"] or {}).get("results", [])
+    piece["unchecked"] = sum(r["verdict"] == "not_checked" for r in found)
     return piece
 
 
-def save_check(conn, piece_id: int, status: str, results: dict | None,
-               notes: Sequence[dict] = ()) -> None:
+def save_check(conn, piece_id: int, revision: int, status: str, results: dict | None,
+               notes: Sequence[dict] = ()) -> bool:
+    """Save a fact check of one revision; returns False, saving nothing, if the piece was
+    edited or deleted meanwhile.
+
+    A check that didn't finish leaves the notes alone. A finished one replaces them, and the
+    writer's reply stays on a note about the same claim from the same source."""
     with conn.transaction():
+        now = row(conn, "SELECT revision FROM pieces WHERE id = %s FOR UPDATE", [piece_id])
+        if now is None or now["revision"] != revision:
+            return False
+        if status != "done":
+            conn.execute("UPDATE pieces SET check_status = %s WHERE id = %s", [status, piece_id])
+            return True
+        replies = {(r["claim"], r["url"]): (r["reply"], r["reply_url"], r["replied_at"])
+                   for r in rows(conn, "SELECT * FROM notes WHERE piece_id = %s "
+                                       "AND reply IS NOT NULL", [piece_id])}
         conn.execute("DELETE FROM notes WHERE piece_id = %s", [piece_id])
         with conn.cursor() as cur:
             cur.executemany(
-                "INSERT INTO notes (piece_id, claim, start, text, url) "
-                "VALUES (%s, %s, %s, %s, %s)",
-                [(piece_id, n["claim"], n["start"], n["text"], n["url"]) for n in notes])
+                "INSERT INTO notes (piece_id, claim, start, text, url, reply, reply_url, "
+                "replied_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                [(piece_id, n["claim"], n["start"], n["text"], n["url"],
+                  *replies.get((n["claim"], n["url"]), (None, None, None))) for n in notes])
         conn.execute("UPDATE pieces SET check_status = %s, check_results = %s WHERE id = %s",
                      [status, Jsonb(results) if results is not None else None, piece_id])
+    return True
+
+
+def note_author(conn, note_id: int) -> int | None:
+    """Who wrote the piece a note is on."""
+    found = row(conn, "SELECT p.author_id FROM notes n JOIN pieces p ON p.id = n.piece_id "
+                      "WHERE n.id = %s", [note_id])
+    return found["author_id"] if found else None
+
+
+def set_reply(conn, note_id: int, text: str | None, url: str | None) -> None:
+    """The writer's reply under a fact note; no text removes it."""
+    conn.execute("""
+        UPDATE notes SET reply = %s::text, reply_url = %s,
+                         replied_at = CASE WHEN %s::text IS NULL THEN NULL ELSE now() END
+        WHERE id = %s""", [text, url, text, note_id])
 
 
 def pending_pieces(conn) -> list[int]:

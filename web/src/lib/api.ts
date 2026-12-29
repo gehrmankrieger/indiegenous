@@ -76,6 +76,7 @@ export type PieceSummary = {
   affiliate: boolean;
   check_status: "pending" | "done" | "failed";
   published_at: string;
+  edited_at: string | null;
   author_id: number;
   author: string;
   author_avatar: string | null;
@@ -84,7 +85,16 @@ export type PieceSummary = {
   notes: number;
 };
 
-export type Note = { claim: string; start: number; text: string; url: string | null };
+export type Note = {
+  id: number;
+  claim: string;
+  start: number;
+  text: string;
+  url: string | null;
+  reply: string | null;
+  reply_url: string | null;
+  replied_at: string | null;
+};
 
 export type Piece = PieceSummary & {
   body: string;
@@ -94,6 +104,7 @@ export type Piece = PieceSummary & {
   source_urls: string[];
   my_vote: number | null;
   notes_list: Note[];
+  unchecked: number; // claims the fact check couldn't get to
 };
 
 export type GameSummary = {

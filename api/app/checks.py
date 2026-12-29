@@ -17,15 +17,16 @@ log = logging.getLogger(__name__)
 
 
 def check_and_save(conn, piece_id: int, model: Model | None = None) -> str:
-    """Check one piece; returns its new status (done, failed or pending)."""
-    piece = store.row(conn, "SELECT id, appid, author_id, body FROM pieces WHERE id = %s",
+    """Check one piece; returns its new status (done, failed or pending),
+    or outdated if the piece was edited or deleted while the check ran."""
+    piece = store.row(conn, "SELECT id, appid, author_id, body, revision FROM pieces WHERE id = %s",
                       [piece_id])
     if piece is None:
         return "missing"
     if model is None and (not os.environ.get("ANTHROPIC_API_KEY")
                           or not spend.under_daily_budget(conn)):
         return "pending"  # no key yet, or the day's budget is spent: checked later
-    ledger = Ledger(budget=spend.RUN_BUDGET)
+    ledger = Ledger(budget=spend.CHECK_BUDGET)
     model = model or Claude(ledger=ledger)
     try:
         out = check_piece(piece["body"], piece["appid"], model, DbSources(conn))
@@ -47,7 +48,8 @@ def check_and_save(conn, piece_id: int, model: Model | None = None) -> str:
         "dropped": [d.model_dump() for d in out.get("dropped", [])],
     }
     notes = [] if out is None else [n.model_dump() for n in out.get("notes", [])]
-    store.save_check(conn, piece_id, status, results, notes)
+    if not store.save_check(conn, piece_id, piece["revision"], status, results, notes):
+        status = "outdated"  # edited or deleted meanwhile; an edit starts its own check
     if isinstance(model, Claude):
         spend.record(conn, model.ledger.calls, "factcheck", piece["author_id"], piece_id)
     return status

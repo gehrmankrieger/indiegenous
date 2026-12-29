@@ -1,22 +1,22 @@
 "use client";
 
-import { useActionState, useState, useTransition } from "react";
+import { startTransition, useActionState, useState, useTransition } from "react";
 
-import { finishEditor, publishPiece, startEditor, type FormState } from "@/app/actions";
-import type { EditorPause, GameSummary } from "@/lib/api";
+import { editPiece, finishEditor, publishPiece, startEditor, type FormState } from "@/app/actions";
+import type { EditorPause, GameSummary, Piece } from "@/lib/api";
 
 const input = "field";
 const MIN_BODY = 100;
 
-function YesNo({ name, question }: { name: string; question: string }) {
+function YesNo({ name, question, answer }: { name: string; question: string; answer?: boolean }) {
   return (
     <fieldset className="text-sm">
       <legend className="mb-1">{question}</legend>
       <label className="mr-5">
-        <input type="radio" name={name} value="yes" required /> Yes
+        <input type="radio" name={name} value="yes" defaultChecked={answer === true} required /> Yes
       </label>
       <label>
-        <input type="radio" name={name} value="no" /> No
+        <input type="radio" name={name} value="no" defaultChecked={answer === false} /> No
       </label>
     </fieldset>
   );
@@ -28,14 +28,19 @@ export function WriteForm(props: {
   editorOn: boolean;
   editorLeft: number;
   mayPublish: boolean;
+  piece?: Piece; // set when editing a published piece
 }) {
-  const [state, publish, publishing] = useActionState<FormState, FormData>(publishPiece, {
-    error: null,
-  });
-  const [kind, setKind] = useState("review");
-  const [appid, setAppid] = useState(String(props.initialGame ?? props.games[0]?.appid ?? ""));
-  const [title, setTitle] = useState("");
-  const [body, setBody] = useState("");
+  const old = props.piece;
+  const [state, publish, publishing] = useActionState<FormState, FormData>(
+    old ? editPiece.bind(null, old.id) : publishPiece,
+    { error: null },
+  );
+  const [kind, setKind] = useState<string>(old?.kind ?? "review");
+  const [appid, setAppid] = useState(
+    String(old?.appid ?? props.initialGame ?? props.games[0]?.appid ?? ""),
+  );
+  const [title, setTitle] = useState(old?.title ?? "");
+  const [body, setBody] = useState(old?.body ?? "");
   const [pause, setPause] = useState<EditorPause | null>(null);
   const [askedFor, setAskedFor] = useState("");
   const [chosen, setChosen] = useState<Set<string>>(new Set());
@@ -72,14 +77,29 @@ export function WriteForm(props: {
   const changedSince = pause !== null && body !== askedFor;
 
   return (
-    <form action={publish} className="space-y-5">
+    // onSubmit, not action: React empties a form after its action, which would lose the
+    // answers when the server refuses the piece.
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        startTransition(() => publish(form));
+      }}
+      className="space-y-5"
+    >
       {!props.mayPublish && (
         <p className="rounded-lg border border-wait/30 bg-wait/10 p-3 text-sm">
           New writers publish one piece a day for their first 30 days. You can write now and
           publish tomorrow.
         </p>
       )}
-      <div className="grid gap-3 sm:grid-cols-2">
+      {old && (
+        <>
+          <input type="hidden" name="appid" value={appid} />
+          <input type="hidden" name="kind" value={kind} />
+        </>
+      )}
+      {!old && <div className="grid gap-3 sm:grid-cols-2">
         <label className="text-sm">
           Game
           <select name="appid" value={appid} onChange={(e) => setAppid(e.target.value)} className={input}>
@@ -99,13 +119,13 @@ export function WriteForm(props: {
             <option value="opinion">Opinion or feature</option>
           </select>
         </label>
-      </div>
+      </div>}
 
       {kind === "review" && (
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="text-sm">
             Verdict
-            <select name="verdict" className={input} required>
+            <select name="verdict" defaultValue={old?.verdict ?? "buy"} className={input} required>
               <option value="buy">Buy</option>
               <option value="wait">Wait for a sale</option>
               <option value="skip">Skip</option>
@@ -113,28 +133,28 @@ export function WriteForm(props: {
           </label>
           <label className="text-sm">
             Platform
-            <input name="platform" className={input} placeholder="PC, Steam Deck…" required />
+            <input name="platform" defaultValue={old?.platform ?? ""} className={input} placeholder="PC, Steam Deck…" required />
           </label>
           <label className="text-sm">
             Version or patch played
-            <input name="version_played" className={input} placeholder="1.0.2" required />
+            <input name="version_played" defaultValue={old?.version_played ?? ""} className={input} placeholder="1.0.2" required />
           </label>
         </div>
       )}
       {kind === "patch" && (
         <label className="block text-sm">
           Link to the patch notes
-          <input name="patch_url" type="url" className={input} placeholder="https://store.steampowered.com/news/…" required />
+          <input name="patch_url" defaultValue={old?.patch_url ?? ""} type="url" className={input} placeholder="https://store.steampowered.com/news/…" required />
         </label>
       )}
       {kind === "news" && (
         <>
           <label className="block text-sm">
             Source links (one per line)
-            <textarea name="source_urls" rows={2} className={input} required />
+            <textarea name="source_urls" defaultValue={old?.source_urls.join("\n") ?? ""} rows={2} className={input} required />
           </label>
           <label className="text-sm">
-            <input type="checkbox" name="rumor" /> This is a rumor
+            <input type="checkbox" name="rumor" defaultChecked={old?.rumor} /> This is a rumor
           </label>
         </>
       )}
@@ -223,20 +243,24 @@ export function WriteForm(props: {
 
       <section className="card space-y-4 p-5">
         <strong className="kicker">Disclosure (shown on your piece)</strong>
-        <YesNo name="got_free" question="Did you get the game free (a review key)?" />
-        <YesNo name="sponsored" question="Were you paid or sponsored for this piece?" />
-        <YesNo name="affiliate" question="Does the piece contain affiliate links?" />
+        <YesNo name="got_free" question="Did you get the game free (a review key)?" answer={old?.got_free} />
+        <YesNo name="sponsored" question="Were you paid or sponsored for this piece?" answer={old?.sponsored} />
+        <YesNo name="affiliate" question="Does the piece contain affiliate links?" answer={old?.affiliate} />
         <label className="block text-sm">
-          <input type="checkbox" name="ai_drafted" /> AI drafted some of this text (the piece gets an
+          <input type="checkbox" name="ai_drafted" defaultChecked={old?.ai_drafted} /> AI drafted some of this text (the piece gets an
           “AI-drafted” label)
         </label>
       </section>
 
       {state.error && <p className="text-sm text-skip">{state.error}</p>}
       <button type="submit" disabled={publishing || !props.mayPublish} className="btn btn-primary btn-lg">
-        {publishing ? "Publishing…" : "Publish"}
+        {old ? (publishing ? "Saving…" : "Save changes") : publishing ? "Publishing…" : "Publish"}
       </button>
-      <p className="text-xs text-muted">Every published piece gets AI fact notes from cited sources.</p>
+      <p className="text-xs text-muted">
+        {old
+          ? "The piece will show the day it was edited. If the text changes, it is fact-checked again; your replies stay on notes about the same claim and source."
+          : "Every published piece gets AI fact notes from cited sources."}
+      </p>
     </form>
   );
 }

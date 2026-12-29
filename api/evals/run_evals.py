@@ -172,6 +172,7 @@ def run_factcheck(budget: float, model_name: str = DEFAULT_MODEL) -> int:
             start = time.perf_counter()
             try:
                 out = check_piece(case.text, case.appid, model, sources)
+                ledger.check()  # budget spent: this draft may be half checked, so leave it out
             except BudgetExceeded as exc:
                 stopped = str(exc)
                 break

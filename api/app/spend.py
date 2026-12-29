@@ -2,7 +2,9 @@
 
 Every call is saved to ai_calls with who caused it and why. Before AI work starts:
 - the site's spend today must be under DAILY_AI_BUDGET;
-- a writer's editor runs today must be under EDITOR_RUNS_PER_DAY.
+- a writer's editor runs today must be under EDITOR_RUNS_PER_DAY;
+- to edit a piece's text (which checks it again), their fact checks today must be under
+  FACT_CHECKS_PER_DAY.
 Each run also has its own budget (a Ledger), so one long piece can't run away.
 """
 
@@ -22,16 +24,24 @@ def editor_runs_per_day() -> int:
     return int(os.environ.get("EDITOR_RUNS_PER_DAY", "10"))
 
 
-RUN_BUDGET = float(os.environ.get("RUN_AI_BUDGET", "0.05"))  # dollars per piece check or editor run
+def fact_checks_per_day() -> int:
+    return int(os.environ.get("FACT_CHECKS_PER_DAY", "10"))
+
+
+# Dollars. A published piece's fact check gets more than an editor run, which can be repeated.
+CHECK_BUDGET = float(os.environ.get("CHECK_AI_BUDGET", "0.15"))
+RUN_BUDGET = float(os.environ.get("RUN_AI_BUDGET", "0.05"))
 
 
 def record(conn, calls: Sequence[Call], purpose: str, user_id: int | None,
            piece_id: int | None = None) -> None:
+    """Save the calls. A writer or piece deleted while the model worked is left out."""
     with conn.cursor() as cur:
         cur.executemany("""
             INSERT INTO ai_calls (user_id, piece_id, purpose, step, model, tokens_in,
                                   tokens_out, cost)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+            VALUES ((SELECT id FROM users WHERE id = %s), (SELECT id FROM pieces WHERE id = %s),
+                    %s, %s, %s, %s, %s, %s)""",
             [(user_id, piece_id, purpose, c.step, c.served_by or c.model,
               c.input_tokens + c.cache_read_tokens + c.cache_write_tokens, c.output_tokens,
               round(c.cost, 6)) for c in calls])
@@ -47,6 +57,14 @@ def editor_runs_today(conn, user_id: int) -> int:
     found = conn.execute("""
         SELECT count(*) FROM ai_calls WHERE user_id = %s AND purpose = 'editor'
           AND step = 'edit' AND created_at >= date_trunc('day', now())""", [user_id]).fetchone()
+    return int(found[0])
+
+
+def fact_checks_today(conn, user_id: int) -> int:
+    found = conn.execute("""
+        SELECT count(*) FROM ai_calls WHERE user_id = %s AND purpose = 'factcheck'
+          AND step = 'extract' AND created_at >= date_trunc('day', now())""",
+        [user_id]).fetchone()
     return int(found[0])
 
 

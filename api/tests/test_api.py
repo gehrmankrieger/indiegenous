@@ -126,3 +126,76 @@ def test_each_kind_needs_its_fields():
 def test_the_disclosure_form_has_no_defaults():
     with pytest.raises(ValidationError):
         PieceIn(appid=1, kind="opinion", title="Take", body=BODY)
+
+
+# --- Editing, deleting and replying ---------------------------------------------------------
+
+KEY = {"X-Site-Key": "test-key"}
+OPINION = {"appid": 1, "kind": "opinion", "title": "Take", "body": BODY, **DISCLOSED}
+
+
+@pytest.fixture
+def writer(client, monkeypatch):
+    """Writer 7 signed in, with piece 3 by writer 7; returns (client, piece, calls)."""
+    calls = []
+    piece = {"id": 3, "author_id": 7, "appid": 1, "kind": "opinion", "body": BODY}
+    main.app.dependency_overrides[main.signed_in] = lambda: {"id": 7, "editor_on": True}
+    monkeypatch.setattr(main.store, "row", lambda *args: piece)
+    monkeypatch.setattr(main.store, "update_piece",
+                        lambda conn, pid, data: data["body"] != piece["body"])
+    monkeypatch.setattr(main.store, "delete_piece", lambda conn, pid: calls.append(("gone", pid)))
+    monkeypatch.setattr(main.store, "set_reply", lambda conn, *args: calls.append(args))
+    monkeypatch.setattr(main.spend, "fact_checks_today", lambda conn, uid: 0)
+    monkeypatch.setattr(main, "run_check", lambda pid: calls.append(("check", pid)))
+    return client, piece, calls
+
+
+def test_only_changed_text_is_checked_again(writer):
+    client, _, calls = writer
+    assert client.put("/pieces/3", headers=KEY, json={**OPINION, "title": "New"}).status_code == 200
+    assert calls == []
+    edited = {**OPINION, "body": BODY + "More."}
+    assert client.put("/pieces/3", headers=KEY, json=edited).status_code == 200
+    assert calls == [("check", 3)]
+
+
+def test_an_edit_keeps_the_game_and_kind(writer):
+    client, _, _ = writer
+    assert client.put("/pieces/3", headers=KEY, json={**OPINION, "appid": 2}).status_code == 422
+
+
+def test_text_edits_are_capped_but_other_fixes_are_not(writer, monkeypatch):
+    client, _, _ = writer
+    monkeypatch.setattr(main.spend, "fact_checks_today", lambda conn, uid: 10)
+    edited = {**OPINION, "body": BODY + "More."}
+    assert client.put("/pieces/3", headers=KEY, json=edited).status_code == 429
+    assert client.put("/pieces/3", headers=KEY, json={**OPINION, "got_free": True}).is_success
+
+
+def test_nobody_changes_someone_elses_piece(writer):
+    client, piece, calls = writer
+    piece["author_id"] = 8
+    assert client.put("/pieces/3", headers=KEY, json=OPINION).status_code == 403
+    assert client.delete("/pieces/3", headers=KEY).status_code == 403
+    assert calls == []
+
+
+def test_a_writer_deletes_their_piece(writer):
+    client, _, calls = writer
+    assert client.delete("/pieces/3", headers=KEY).status_code == 204
+    assert calls == [("gone", 3)]
+
+
+def test_replies_are_for_the_pieces_writer(writer, monkeypatch):
+    client, _, calls = writer
+    authors = {1: 7, 2: 8}
+    monkeypatch.setattr(main.store, "note_author", lambda conn, nid: authors.get(nid))
+    reply = {"text": "  See the patch notes. ", "url": "https://example.com/a"}
+    assert client.put("/notes/1/reply", headers=KEY, json=reply).status_code == 204
+    assert calls == [(1, "See the patch notes.", "https://example.com/a")]
+    assert client.put("/notes/2/reply", headers=KEY, json=reply).status_code == 403
+    assert client.put("/notes/9/reply", headers=KEY, json=reply).status_code == 404
+    for bad in ({"text": "   "}, {"text": "Hi", "url": "javascript:alert(1)"}):
+        assert client.put("/notes/1/reply", headers=KEY, json=bad).status_code == 422
+    assert client.delete("/notes/1/reply", headers=KEY).status_code == 204
+    assert calls[1:] == [(1, None, None)]

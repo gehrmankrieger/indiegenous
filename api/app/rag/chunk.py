@@ -307,28 +307,37 @@ def review_score_passage(
 # --- Everything -----------------------------------------------------------------------
 
 
+def build_game(folder: Path) -> tuple[list[Passage], int]:
+    """One game's passages from its raw data folder, and how many reviews were too short."""
+    load = lambda name: json.loads((folder / name).read_text(encoding="utf-8"))  # noqa: E731
+    appid = int(folder.name)
+    store = load("store.json")
+    game = store["name"]
+    passages = store_passages(appid, store, fetched_at(folder / "store.json"))
+    for item in load("news.json"):
+        passages += news_passages(appid, game, item)
+    reviews = load("reviews.json")
+    score_file = folder / "review_summary_all.json"
+    if score_file.exists():
+        passages.append(review_score_passage(
+            appid, game, load(score_file.name), reviews["summary"], fetched_at(score_file)
+        ))
+    short = 0
+    for review in reviews["reviews"]:
+        found = review_passages(appid, game, review)
+        short += not found
+        passages += found
+    return passages, short
+
+
 def build_all(raw_dir: Path = RAW_DIR) -> tuple[list[Passage], Counter]:
     passages: list[Passage] = []
     skipped: Counter = Counter()
     for folder in sorted(p for p in raw_dir.iterdir() if p.is_dir()):
-        appid = int(folder.name)
-        store = json.loads((folder / "store.json").read_text(encoding="utf-8"))
-        game = store["name"]
-        passages += store_passages(appid, store, fetched_at(folder / "store.json"))
-        for item in json.loads((folder / "news.json").read_text(encoding="utf-8")):
-            passages += news_passages(appid, game, item)
-        reviews = json.loads((folder / "reviews.json").read_text(encoding="utf-8"))
-        score_file = folder / "review_summary_all.json"
-        if score_file.exists():
-            everyone = json.loads(score_file.read_text(encoding="utf-8"))
-            passages.append(review_score_passage(
-                appid, game, everyone, reviews["summary"], fetched_at(score_file)
-            ))
-        for review in reviews["reviews"]:
-            found = review_passages(appid, game, review)
-            if not found:
-                skipped["review under 8 words"] += 1
-            passages += found
+        found, short = build_game(folder)
+        passages += found
+        if short:
+            skipped["review under 8 words"] += short
     return passages, skipped
 
 

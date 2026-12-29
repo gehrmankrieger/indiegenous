@@ -47,6 +47,11 @@ branch:  route -> store | patch | players | news -> judge -> verify -> (thin? re
 - *Notes* are written by code from verified quotes only: `Source (date) says: "quote"`,
   with a link. They never say the writer is wrong.
 
+**Edits and replies.** A writer can edit or delete a piece and reply under its fact notes
+with their own source. New text is checked again; until that check finishes, notes on claims
+still in the text stay. A reply survives a new check when the claim and the source are the
+same. An edited piece shows the date.
+
 **The editor** (`api/app/graphs/editor.py`): suggestions, the fact check and disclosure
 prompts run in parallel; the graph then pauses (a LangGraph interrupt, saved by the
 Postgres checkpointer) until the writer accepts or rejects each edit. Code rejects edits
@@ -65,7 +70,8 @@ injected instruction can neither add a claim nor invent a citation. The test set
 an injection attempt.
 
 **Spend control.** Every model call's token use is priced and saved per user and per step.
-Each run has its own budget, the site has a daily one, and editor runs per writer per day
+Each run has its own budget: when a fact check spends it, finished claims keep their results,
+the rest are marked as not checked, and the page says how many. The site has a daily one, and editor runs per writer per day
 are capped.
 
 ## Evals
@@ -137,6 +143,7 @@ uv run python -m app.rag.embed             # embeddings (local model)
 uv run python -m app.rag.load              # into Postgres
 uv run python -m app.digests.digest        # review digests and monthly opinion
 uv run uvicorn app.main:app --port 8000    # the API
+uv run python -m app.refresh               # update the database from Steam (no model calls)
 uv run python -m app.checks                # fact-check any pieces still pending
 uv run python -m app.spend --days 7        # model spend by day, step and piece
 ```
@@ -164,10 +171,16 @@ in the database: `uv run python -m scripts.set_page about about.md`.
   `web/.env.example`: `API_URL` pointing at the API, `NEXTAUTH_URL` at the site's own
   address (Steam sends readers back there after they sign in).
 
+- **Daily refresh:** `.github/workflows/refresh.yml` runs `app.refresh` once a day. It needs
+  the repository secret `DATABASE_URL` (the direct connection string). Review digests are not
+  part of it, since they call the model.
+
 ## Limits
 
 - The API runs on a free instance that sleeps after 15 idle minutes: the first visit after a
   quiet spell can take up to a minute, and the page says so while it waits.
+- The labelled drafts cite prices, scores and reviews as they were on 2026-12-18. Run the
+  evals on a database loaded from that data (`app.rag.load`), not on a refreshed one.
 - Store facts are a snapshot with a date; notes say "as of" that date.
 - Fact notes can be wrong or out of date; each shows its source so readers can judge.
 - News claims depend on web search results; a claim with no source found is left

@@ -19,7 +19,8 @@ function message(err: unknown): string {
 
 export type FormState = { error: string | null };
 
-export async function publishPiece(_prev: FormState, form: FormData): Promise<FormState> {
+/** The write form as the API takes it. */
+function pieceBody(form: FormData) {
   const yesNo = (name: string) => {
     const v = form.get(name);
     if (v !== "yes" && v !== "no") throw new Error("Answer all three disclosure questions.");
@@ -29,34 +30,39 @@ export async function publishPiece(_prev: FormState, form: FormData): Promise<Fo
     const v = String(form.get(name) ?? "").trim();
     return v === "" ? null : v;
   };
+  const kind = String(form.get("kind"));
+  return {
+    appid: Number(form.get("appid")),
+    kind,
+    title: text("title") ?? "",
+    // Forms send line breaks as CRLF; stored as LF, an unchanged text compares equal.
+    body: String(form.get("body") ?? "").replace(/\r\n/g, "\n"),
+    verdict: kind === "review" ? text("verdict") : null,
+    platform: kind === "review" ? text("platform") : null,
+    version_played: kind === "review" ? text("version_played") : null,
+    patch_url: kind === "patch" ? text("patch_url") : null,
+    source_urls:
+      kind === "news"
+        ? String(form.get("source_urls") ?? "")
+            .split(/\s+/)
+            .filter(Boolean)
+        : [],
+    rumor: kind === "news" && form.get("rumor") === "on",
+    ai_drafted: form.get("ai_drafted") === "on",
+    got_free: yesNo("got_free"),
+    sponsored: yesNo("sponsored"),
+    affiliate: yesNo("affiliate"),
+  };
+}
+
+export async function publishPiece(_prev: FormState, form: FormData): Promise<FormState> {
   let id: number;
   try {
     const uid = await signedIn();
-    const kind = String(form.get("kind"));
     const piece = await api<{ id: number }>("/pieces", {
       method: "POST",
       userId: uid,
-      body: {
-        appid: Number(form.get("appid")),
-        kind,
-        title: text("title") ?? "",
-        body: String(form.get("body") ?? ""),
-        verdict: kind === "review" ? text("verdict") : null,
-        platform: kind === "review" ? text("platform") : null,
-        version_played: kind === "review" ? text("version_played") : null,
-        patch_url: kind === "patch" ? text("patch_url") : null,
-        source_urls:
-          kind === "news"
-            ? String(form.get("source_urls") ?? "")
-                .split(/\s+/)
-                .filter(Boolean)
-            : [],
-        rumor: kind === "news" && form.get("rumor") === "on",
-        ai_drafted: form.get("ai_drafted") === "on",
-        got_free: yesNo("got_free"),
-        sponsored: yesNo("sponsored"),
-        affiliate: yesNo("affiliate"),
-      },
+      body: pieceBody(form),
     });
     id = piece.id;
   } catch (err) {
@@ -69,9 +75,76 @@ export async function publishPiece(_prev: FormState, form: FormData): Promise<Fo
 // checked here first.
 const EDITOR_SESSION = /^\d+-[0-9a-f]{32}$/;
 
+function checkId(id: number, what: string): void {
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error(`No such ${what}.`);
+}
+
+export async function editPiece(
+  pieceId: number,
+  _prev: FormState,
+  form: FormData,
+): Promise<FormState> {
+  try {
+    const uid = await signedIn();
+    checkId(pieceId, "piece");
+    await api(`/pieces/${pieceId}`, { method: "PUT", userId: uid, body: pieceBody(form) });
+  } catch (err) {
+    return { error: message(err) };
+  }
+  redirect(`/pieces/${pieceId}`);
+}
+
+export async function deletePiece(pieceId: number): Promise<FormState> {
+  let uid: number;
+  try {
+    uid = await signedIn();
+    checkId(pieceId, "piece");
+    await api(`/pieces/${pieceId}`, { method: "DELETE", userId: uid });
+  } catch (err) {
+    return { error: message(err) };
+  }
+  redirect(`/writers/${uid}`);
+}
+
+/** Save the writer's reply under a fact note. */
+export async function replyToNote(
+  noteId: number,
+  _prev: FormState,
+  form: FormData,
+): Promise<FormState> {
+  try {
+    const uid = await signedIn();
+    checkId(noteId, "note");
+    await api(`/notes/${noteId}/reply`, {
+      method: "PUT",
+      userId: uid,
+      body: {
+        text: String(form.get("text") ?? ""),
+        url: String(form.get("url") ?? "").trim() || null,
+      },
+    });
+  } catch (err) {
+    return { error: message(err) };
+  }
+  refresh();
+  return { error: null };
+}
+
+export async function deleteReply(noteId: number): Promise<FormState> {
+  try {
+    const uid = await signedIn();
+    checkId(noteId, "note");
+    await api(`/notes/${noteId}/reply`, { method: "DELETE", userId: uid });
+  } catch (err) {
+    return { error: message(err) };
+  }
+  refresh();
+  return { error: null };
+}
+
 export async function votePiece(pieceId: number, value: -1 | 0 | 1): Promise<number> {
   const uid = await signedIn();
-  if (!Number.isSafeInteger(pieceId) || pieceId < 1) throw new Error("No such piece.");
+  checkId(pieceId, "piece");
   const out = await api<{ score: number }>(`/pieces/${pieceId}/vote`, {
     method: "POST",
     userId: uid,

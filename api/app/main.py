@@ -22,7 +22,7 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from pgvector.psycopg import register_vector
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
-from pydantic import BaseModel, Field, HttpUrl, model_validator
+from pydantic import BaseModel, Field, HttpUrl, StringConstraints, model_validator
 
 from app import checks, sessions, spend, store
 from app.config import database_url
@@ -222,6 +222,26 @@ class PieceIn(BaseModel):
         return self
 
 
+def piece_data(body: PieceIn) -> dict:
+    """The form as store.py takes it: links as plain text."""
+    return {**body.model_dump(), "patch_url": str(body.patch_url) if body.patch_url else None,
+            "source_urls": [str(u) for u in body.source_urls]}
+
+
+def own_piece(piece_id: int, user: User, conn: Conn) -> dict:
+    """The piece, if the signed-in writer wrote it."""
+    found = store.row(conn, "SELECT id, author_id, appid, kind, body FROM pieces WHERE id = %s",
+                      [piece_id])
+    if found is None:
+        raise HTTPException(404, "no such piece")
+    if found["author_id"] != user["id"]:
+        raise HTTPException(403, "only the writer can change a piece")
+    return found
+
+
+OwnPiece = Annotated[dict, Depends(own_piece)]
+
+
 def run_check(piece_id: int) -> None:
     with POOLS["db"].connection() as conn:
         checks.check_and_save(conn, piece_id)
@@ -233,10 +253,7 @@ def publish(body: PieceIn, user: User, conn: Conn, background: BackgroundTasks) 
         raise HTTPException(422, "no such game")
     if not store.may_publish(conn, user):
         raise HTTPException(429, "new writers can publish one piece a day")
-    data = body.model_dump()
-    data["patch_url"] = str(body.patch_url) if body.patch_url else None
-    data["source_urls"] = [str(u) for u in body.source_urls]
-    piece_id = store.create_piece(conn, user["id"], data)
+    piece_id = store.create_piece(conn, user["id"], piece_data(body))
     background.add_task(run_check, piece_id)  # fact notes run on every published piece
     return {"id": piece_id}
 
@@ -254,6 +271,55 @@ def piece(piece_id: int, conn: Conn,
     if found is None:
         raise HTTPException(404, "no such piece")
     return found
+
+
+@api.put("/pieces/{piece_id}")
+def edit(body: PieceIn, piece: OwnPiece, conn: Conn, background: BackgroundTasks) -> dict:
+    """Change a published piece. New text is fact-checked again."""
+    if (body.appid, body.kind) != (piece["appid"], piece["kind"]):
+        raise HTTPException(422, "a piece's game and kind can't change")
+    if (body.body != piece["body"]
+            and spend.fact_checks_today(conn, piece["author_id"]) >= spend.fact_checks_per_day()):
+        raise HTTPException(429, "too many text edits today; try again tomorrow")
+    if store.update_piece(conn, piece["id"], piece_data(body)):
+        background.add_task(run_check, piece["id"])
+    return {"id": piece["id"]}
+
+
+@api.delete("/pieces/{piece_id}", status_code=204)
+def delete_piece(piece: OwnPiece, conn: Conn) -> None:
+    store.delete_piece(conn, piece["id"])
+
+
+# --- Replies to fact notes ---------------------------------------------------------------------
+
+
+class ReplyIn(BaseModel):
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+    url: HttpUrl | None = None
+
+
+def own_note(note_id: int, user: User, conn: Conn) -> int:
+    """The note's id, if it is on the signed-in writer's piece."""
+    author = store.note_author(conn, note_id)
+    if author is None:
+        raise HTTPException(404, "this note is gone: the piece was checked again")
+    if author != user["id"]:
+        raise HTTPException(403, "only the piece's writer can reply to its notes")
+    return note_id
+
+
+OwnNote = Annotated[int, Depends(own_note)]
+
+
+@api.put("/notes/{note_id}/reply", status_code=204)
+def reply(body: ReplyIn, note: OwnNote, conn: Conn) -> None:
+    store.set_reply(conn, note, body.text, str(body.url) if body.url else None)
+
+
+@api.delete("/notes/{note_id}/reply", status_code=204)
+def delete_reply(note: OwnNote, conn: Conn) -> None:
+    store.set_reply(conn, note, None, None)
 
 
 class VoteIn(BaseModel):
