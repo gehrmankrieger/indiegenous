@@ -2,7 +2,8 @@ import type { PieceSummary } from "@/lib/api";
 import { KIND_LABELS, VERDICT_LABELS, VERDICT_TONES } from "@/lib/site";
 
 export function KindChip({ kind }: { kind: PieceSummary["kind"] }) {
-  return <span className="chip bg-accent-strong text-white">{KIND_LABELS[kind]}</span>;
+  // Not the accent: crimson next to the red "Skip" verdict would read as one.
+  return <span className="chip bg-fg text-bg">{KIND_LABELS[kind]}</span>;
 }
 
 export function VerdictChip({ verdict }: { verdict: NonNullable<PieceSummary["verdict"]> }) {
@@ -17,7 +18,7 @@ export function Labels({ piece }: { piece: PieceSummary }) {
       {piece.rumor && <span className="chip bg-wait/15 text-wait">Rumor</span>}
       {piece.ai_drafted && <span className="chip bg-sky-400/15 text-sky-300">AI-drafted</span>}
       {piece.author_industry && (
-        <span className="chip bg-fuchsia-400/15 normal-case tracking-normal text-fuchsia-300">
+        <span className="chip bg-teal-400/15 normal-case tracking-normal text-teal-300">
           industry: {piece.author_industry}
         </span>
       )}

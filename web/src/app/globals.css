@@ -10,8 +10,8 @@
   --color-line: #252a35;
   --color-fg: #e9ecf1;
   --color-muted: #9aa3b2;
-  --color-accent: #8f7bff;
-  --color-accent-strong: #6c55f5;
+  --color-accent: #f0445f; /* crimson, lightened to read as text on the dark background */
+  --color-accent-strong: #dc143c; /* crimson */
   --color-buy: #22c55e;
   --color-wait: #f59e0b;
   --color-skip: #ef4444;
@@ -67,7 +67,7 @@ input[type="radio"] {
     color: #fff;
   }
   .btn-primary:not(:disabled):hover {
-    background: var(--color-accent);
+    background: color-mix(in srgb, var(--color-accent-strong) 82%, black);
   }
   .btn-ghost {
     border: 1px solid var(--color-line);

@@ -29,7 +29,7 @@ async function Writer({ params }: { params: PageProps<"/writers/[id]">["params"]
           </p>
           {writer.industry && (
             <p className="mt-3">
-              <span className="chip bg-fuchsia-400/15 normal-case tracking-normal text-fuchsia-300">
+              <span className="chip bg-teal-400/15 normal-case tracking-normal text-teal-300">
                 industry: {writer.industry}
               </span>
             </p>
