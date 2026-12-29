@@ -19,7 +19,9 @@ export function VoteButtons(props: {
     const next = mine === value ? 0 : value;
     start(async () => {
       try {
-        setScore(await votePiece(props.pieceId, next as -1 | 0 | 1));
+        const out = await votePiece(props.pieceId, next as -1 | 0 | 1);
+        if (!out.ok) return setError(`Vote not saved. ${out.error}`);
+        setScore(out.score);
         setMine(next);
         setError(null);
       } catch {

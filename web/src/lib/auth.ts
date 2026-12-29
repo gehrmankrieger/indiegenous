@@ -4,8 +4,9 @@ import { io } from "next/cache";
 import type { NextAuthOptions } from "next-auth";
 import { getServerSession } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
+import { cache } from "react";
 
-import { api, type User } from "@/lib/api";
+import { api, ApiError, type User } from "@/lib/api";
 import { checkAssertion, playerSummary, safeNext, verifyWithSteam } from "@/lib/steam";
 
 /** This site's own address (NEXTAUTH_URL), without a trailing slash. */
@@ -94,12 +95,23 @@ export const authOptions: NextAuthOptions = {
   },
 };
 
-/** The signed-in writer's session, read per request. NextAuth draws random bytes while
- *  reading it, so it must never run during prerendering: io() marks it as request-time. */
-export async function currentSession() {
+/** The signed-in writer's session, read once per request. NextAuth draws random bytes while
+ *  reading it, so it must never run during prerendering: io() marks it as request-time.
+ *
+ *  The sign-in lives in the browser's cookie and can outlast the account (deleted on another
+ *  device, say). The API is asked, and a session without an account counts as signed out. */
+export const currentSession = cache(async () => {
   await io();
-  return getServerSession(authOptions);
-}
+  const session = await getServerSession(authOptions);
+  if (!session?.uid) return null;
+  try {
+    await api("/me", { userId: session.uid });
+  } catch (error) {
+    if (error instanceof ApiError && error.message === "sign in first") return null;
+    // The API is down or waking up: that says nothing about the account.
+  }
+  return session;
+});
 
 export async function currentUserId(): Promise<number | null> {
   return (await currentSession())?.uid ?? null;

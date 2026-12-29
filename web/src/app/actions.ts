@@ -8,7 +8,7 @@ import { currentUserId } from "@/lib/auth";
 
 async function signedIn(): Promise<number> {
   const uid = await currentUserId();
-  if (!uid) throw new Error("Sign in first.");
+  if (!uid) throw new Error("You are signed out. Reload the page and sign in again.");
   return uid;
 }
 
@@ -142,16 +142,23 @@ export async function deleteReply(noteId: number): Promise<FormState> {
   return { error: null };
 }
 
-export async function votePiece(pieceId: number, value: -1 | 0 | 1): Promise<number> {
-  const uid = await signedIn();
-  checkId(pieceId, "piece");
-  const out = await api<{ score: number }>(`/pieces/${pieceId}/vote`, {
-    method: "POST",
-    userId: uid,
-    body: { value },
-  });
-  refresh();
-  return out.score;
+export async function votePiece(
+  pieceId: number,
+  value: -1 | 0 | 1,
+): Promise<{ ok: true; score: number } | { ok: false; error: string }> {
+  try {
+    const uid = await signedIn();
+    checkId(pieceId, "piece");
+    const out = await api<{ score: number }>(`/pieces/${pieceId}/vote`, {
+      method: "POST",
+      userId: uid,
+      body: { value },
+    });
+    refresh();
+    return { ok: true, score: out.score };
+  } catch (err) {
+    return { ok: false, error: message(err) };
+  }
 }
 
 export async function startEditor(
