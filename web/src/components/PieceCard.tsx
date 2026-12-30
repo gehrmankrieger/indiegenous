@@ -15,7 +15,7 @@ function CheckLine({ piece }: { piece: PieceSummary }) {
   );
 }
 
-function Byline({ piece }: { piece: PieceSummary }) {
+export function Byline({ piece }: { piece: PieceSummary }) {
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
       <Link href={`/writers/${piece.author_id}`} className="flex items-center gap-2 font-medium text-fg hover:text-accent">
@@ -38,7 +38,7 @@ export function PieceCard({ piece }: { piece: PieceSummary }) {
     <article className="group card flex flex-col overflow-hidden">
       <Link href={`/pieces/${piece.id}`} className="relative block aspect-[16/9] overflow-hidden bg-raised" tabIndex={-1} aria-hidden>
         <Cover
-          src={art.capsule(piece.appid)}
+          src={art.capsule(piece)}
           sizes="(min-width: 1024px) 380px, (min-width: 640px) 50vw, 100vw"
           className="transition duration-300 group-hover:scale-[1.04]"
         />
@@ -70,7 +70,7 @@ export function PieceCard({ piece }: { piece: PieceSummary }) {
 export function LeadStory({ piece }: { piece: PieceSummary }) {
   return (
     <article className="group relative overflow-hidden rounded-2xl border border-line bg-surface">
-      <Cover src={art.hero(piece.appid)} sizes="(min-width: 1152px) 1152px, 100vw" priority className="transition duration-500 group-hover:scale-[1.02]" />
+      <Cover src={art.hero(piece)} sizes="(min-width: 1152px) 1152px, 100vw" priority className="transition duration-500 group-hover:scale-[1.02]" />
       <div className="absolute inset-0 bg-gradient-to-t from-bg via-bg/75 to-bg/10" />
       <div className="absolute inset-0 bg-gradient-to-r from-bg/80 to-transparent" />
       <div className="relative flex min-h-[26rem] flex-col justify-end p-6 md:min-h-[30rem] md:p-10">

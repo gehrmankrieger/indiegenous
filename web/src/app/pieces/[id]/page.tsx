@@ -52,7 +52,7 @@ async function PieceView({ params }: { params: PageProps<"/pieces/[id]">["params
   return (
     <article>
       <header className="relative overflow-hidden rounded-2xl border border-line bg-surface">
-        <Cover src={art.hero(piece.appid)} sizes="(min-width: 1152px) 1152px, 100vw" priority />
+        <Cover src={art.hero(piece)} sizes="(min-width: 1152px) 1152px, 100vw" priority />
         <div className="absolute inset-0 bg-gradient-to-t from-bg via-bg/80 to-bg/20" />
         <div className="relative flex min-h-[24rem] flex-col justify-end p-6 md:min-h-[28rem] md:p-10">
           <div className="max-w-4xl">

@@ -6,8 +6,9 @@ import { GameCard } from "@/components/GameCard";
 import { Loading, SectionHead } from "@/components/Loading";
 import { LeadStory } from "@/components/PieceCard";
 import { PieceGrid } from "@/components/PieceGrid";
+import { ReleaseCard } from "@/components/ReleaseCard";
 import { api, type GameSummary, type PieceSummary } from "@/lib/api";
-import { art, newestFirst, PIECES_PER_PAGE } from "@/lib/site";
+import { art, comingSoon, newestFirst, newReleases, PIECES_PER_PAGE } from "@/lib/site";
 
 function SortTabs({ sort }: { sort: "new" | "top" }) {
   const tab = (value: "new" | "top", label: string) => (
@@ -56,13 +57,57 @@ function HowItWorks() {
   );
 }
 
+function AllGames({ count }: { count: number }) {
+  return (
+    <Link href="/games" className="text-sm font-semibold text-accent hover:underline">
+      All {count} games →
+    </Link>
+  );
+}
+
+/** New releases and upcoming games, each with its pieces. Before the first refresh has chosen
+ *  them: the newest games we have. */
+function GameSections({ games }: { games: GameSummary[] }) {
+  const sections = [
+    { title: "New releases", note: "Steam's best sellers from the past 12 months, picked every Monday.", list: newReleases(games) },
+    { title: "Coming soon", note: "Steam's most wishlisted games due in the next 3 months, picked every Monday.", list: comingSoon(games) },
+  ].filter((s) => s.list.length > 0);
+  if (sections.length === 0) {
+    return (
+      <section className="mt-14">
+        <SectionHead title="Games">
+          <AllGames count={games.length} />
+        </SectionHead>
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+          {newestFirst(games).slice(0, 8).map((g) => (
+            <GameCard key={g.appid} game={g} />
+          ))}
+        </div>
+      </section>
+    );
+  }
+  return sections.map(({ title, note, list }) => (
+    <section key={title} className="mt-14">
+      <SectionHead title={title}>
+        <AllGames count={games.length} />
+      </SectionHead>
+      <p className="-mt-2 mb-5 text-sm text-muted">{note}</p>
+      <div className="grid items-start gap-5 lg:grid-cols-2">
+        {list.map((g) => (
+          <ReleaseCard key={g.appid} game={g} />
+        ))}
+      </div>
+    </section>
+  ));
+}
+
 /** The front page before anything is published: what the site is, and the games. */
 function Welcome({ games }: { games: GameSummary[] }) {
   const backdrop = [...games].sort((a, b) => b.pieces - a.pieces)[0];
   return (
     <>
       <section className="relative overflow-hidden rounded-2xl border border-line bg-surface">
-        {backdrop && <Cover src={art.hero(backdrop.appid)} sizes="(min-width: 1152px) 1152px, 100vw" priority />}
+        {backdrop && <Cover src={art.hero(backdrop)} sizes="(min-width: 1152px) 1152px, 100vw" priority />}
         <div className="absolute inset-0 bg-gradient-to-r from-bg via-bg/85 to-bg/30" />
         <div className="absolute inset-0 bg-gradient-to-t from-bg/90 to-transparent" />
         <div className="relative max-w-2xl px-6 py-16 md:px-12 md:py-24">
@@ -84,18 +129,7 @@ function Welcome({ games }: { games: GameSummary[] }) {
           </div>
         </div>
       </section>
-      <section className="mt-14">
-        <SectionHead title="Games">
-          <Link href="/games" className="text-sm font-semibold text-accent hover:underline">
-            All {games.length} games →
-          </Link>
-        </SectionHead>
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-          {games.slice(0, 8).map((g) => (
-            <GameCard key={g.appid} game={g} />
-          ))}
-        </div>
-      </section>
+      <GameSections games={games} />
     </>
   );
 }
@@ -109,7 +143,6 @@ async function Front({ searchParams }: { searchParams: PageProps<"/">["searchPar
   if (found.length === 0) return <Welcome games={games} />;
 
   const [lead, ...rest] = found.slice(0, PIECES_PER_PAGE);
-  const newGames = newestFirst(games).slice(0, 6);
   return (
     <>
       <LeadStory piece={lead} />
@@ -134,23 +167,12 @@ async function Front({ searchParams }: { searchParams: PageProps<"/">["searchPar
               more={found.length > PIECES_PER_PAGE}
             />
           )}
-          <div className="mt-14">
-            <SectionHead title="Games">
-              <Link href="/games" className="text-sm font-semibold text-accent hover:underline">
-                All {games.length} games →
-              </Link>
-            </SectionHead>
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-              {newGames.map((g) => (
-                <GameCard key={g.appid} game={g} />
-              ))}
-            </div>
-          </div>
         </section>
         <aside>
           <HowItWorks />
         </aside>
       </div>
+      <GameSections games={games} />
     </>
   );
 }

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import psycopg
@@ -15,6 +15,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from app.graphs.factcheck import find_span
+from app.ingest.releases import section, steam_day
 
 NEW_WRITER_DAYS = 30  # new writers publish at most one piece a day for this long
 FACT_LINE = re.compile(r"^([A-Za-z][^:]{0,40}): (.*)$")  # "Price on Steam (US): $29.99"
@@ -126,7 +127,7 @@ def delete_piece(conn, piece_id: int) -> None:
 
 
 LIST_COLUMNS = """
-    p.id, p.appid, g.name AS game, p.kind, p.title, left(p.body, 280) AS excerpt, p.verdict,
+    p.id, p.appid, g.name AS game, g.art, p.kind, p.title, left(p.body, 280) AS excerpt, p.verdict,
     p.rumor, p.ai_drafted, p.got_free, p.sponsored, p.affiliate, p.check_status,
     p.published_at, p.edited_at, u.id AS author_id, u.name AS author, u.avatar_url AS author_avatar,
     u.industry AS author_industry,
@@ -243,18 +244,15 @@ def vote(conn, piece_id: int, user_id: int, value: int) -> int:
 # --- Games ----------------------------------------------------------------------------------------
 
 
-def release_day(text: str | None, today: date) -> date | None:
-    """Steam's "Jul 9, 2026" as a date; None if it isn't out yet or has no exact day."""
-    try:
-        found = datetime.strptime((text or "").strip(), "%b %d, %Y").date()
-    except ValueError:  # "Coming soon", "Q1 2027"
-        return None
-    return found if found <= today else None
+PREVIEWS = 2  # pieces shown under a new or upcoming game
 
 
 def list_games(conn) -> list[dict]:
+    """Every game by name. ``released`` is set once it's out, ``coming`` before that;
+    ``section`` ('new' or 'upcoming') marks the ones on the front page, which carry their
+    best-voted pieces as ``previews``."""
     games = rows(conn, """
-        SELECT g.appid, g.name,
+        SELECT g.appid, g.name, g.art, g.listed_on,
                (SELECT count(*) FROM pieces p WHERE p.appid = g.appid)::int AS pieces,
                (SELECT text FROM passages s WHERE s.id = g.appid || ':review_score:steam:0')
                  AS review_score,
@@ -262,7 +260,24 @@ def list_games(conn) -> list[dict]:
                  WHERE s.id = g.appid || ':store:store:0') AS released
         FROM games g ORDER BY g.name""")
     today = datetime.now(UTC).date()
-    return [{**g, "released": release_day(g["released"], today)} for g in games]
+    for g in games:
+        day = steam_day(g["released"])
+        out = day is not None and day <= today
+        g["released"], g["coming"] = (day, None) if out else (None, day)
+        g["section"] = section(day, today) if g.pop("listed_on") else None
+        g["previews"] = []
+    shown = {g["appid"]: g for g in games if g["section"]}
+    for piece in rows(conn, f"""
+            SELECT * FROM (
+                SELECT {LIST_COLUMNS}, row_number() OVER (PARTITION BY p.appid ORDER BY
+                    (SELECT coalesce(sum(value), 0) FROM votes v WHERE v.piece_id = p.id) DESC,
+                    p.published_at DESC, p.id DESC) AS place
+                FROM pieces p JOIN users u ON u.id = p.author_id JOIN games g ON g.appid = p.appid
+                WHERE p.appid = ANY(%s)) ranked
+            WHERE place <= %s ORDER BY place""", [list(shown), PREVIEWS]):
+        del piece["place"]
+        shown[piece["appid"]]["previews"].append(piece)
+    return games
 
 
 def facts(text: str) -> dict[str, str]:
@@ -276,7 +291,7 @@ def facts(text: str) -> dict[str, str]:
 
 
 def game_page(conn, appid: int) -> dict | None:
-    game = row(conn, "SELECT appid, name FROM games WHERE appid = %s", [appid])
+    game = row(conn, "SELECT appid, name, art FROM games WHERE appid = %s", [appid])
     if game is None:
         return None
     passages = {r["kind"]: r for r in rows(conn, """

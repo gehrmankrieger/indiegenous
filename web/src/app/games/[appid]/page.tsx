@@ -60,7 +60,7 @@ async function GameView({ params }: { params: PageProps<"/games/[appid]">["param
   return (
     <>
       <section className="relative overflow-hidden rounded-2xl border border-line bg-surface">
-        <Cover src={art.hero(game.appid)} sizes="(min-width: 1152px) 1152px, 100vw" priority />
+        <Cover src={art.hero(game)} sizes="(min-width: 1152px) 1152px, 100vw" priority />
         <div className="absolute inset-0 bg-gradient-to-t from-bg via-bg/70 to-bg/10" />
         <div className="absolute inset-0 bg-gradient-to-r from-bg/80 to-transparent" />
         <div className="relative flex min-h-[22rem] flex-col justify-end p-6 md:min-h-[26rem] md:p-10">

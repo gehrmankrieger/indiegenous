@@ -287,7 +287,9 @@ def review_score_passage(
 
     def line(label: str, s: dict[str, Any]) -> str:
         total = s.get("total_reviews") or 0
-        share = round(100 * (s.get("total_positive") or 0) / total) if total else 0
+        if not total:
+            return f"{label}: No user reviews yet"
+        share = round(100 * (s.get("total_positive") or 0) / total)
         return (f"{label}: {s.get('review_score_desc', 'no score')}, {total:,} reviews, "
                 f"{share}% positive")
 

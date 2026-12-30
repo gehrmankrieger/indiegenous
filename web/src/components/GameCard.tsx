@@ -2,7 +2,7 @@ import Link from "next/link";
 
 import { Cover } from "@/components/Art";
 import type { GameSummary } from "@/lib/api";
-import { art, scoreTone, summaryScore, type Score } from "@/lib/site";
+import { art, day, scoreTone, summaryScore, type Score } from "@/lib/site";
 
 /** Steam's review score as a coloured badge: the percentage, then the label. */
 export function ScoreBadge({ score, size = "sm" }: { score: Score | null; size?: "sm" | "lg" }) {
@@ -28,7 +28,7 @@ export function GameCard({ game }: { game: GameSummary }) {
     <Link href={`/games/${game.appid}`} className="group card block overflow-hidden">
       <div className="relative aspect-[460/215] overflow-hidden bg-raised">
         <Cover
-          src={art.header(game.appid)}
+          src={art.header(game)}
           sizes="(min-width: 1024px) 280px, (min-width: 640px) 33vw, 50vw"
           className="transition duration-300 group-hover:scale-[1.04]"
         />
@@ -40,6 +40,7 @@ export function GameCard({ game }: { game: GameSummary }) {
           {game.released && (
             <span className="text-xs text-muted">{game.released.slice(0, 4)}</span>
           )}
+          {game.coming && <span className="text-xs text-muted">Out {day(game.coming)}</span>}
           {game.pieces > 0 && (
             <span className="text-xs text-muted">
               {game.pieces} piece{game.pieces === 1 ? "" : "s"}

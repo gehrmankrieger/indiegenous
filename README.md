@@ -21,12 +21,13 @@ flowchart LR
 
 ## What it does
 
-**Retrieval.** Store facts, patch notes and player reviews for 20 games are fetched from
-Steam, cut into passages with a context header (game, patch, section, date), embedded with
-a local model (bge-small, 384 dimensions, no API) and stored in Postgres. Search merges
-three rankings with Reciprocal Rank Fusion: keyword (Postgres full-text search, all-words
-matches first), vector (pgvector HNSW) and, when the question names a version, passages of
-that version.
+**Retrieval.** Store facts, patch notes and player reviews are fetched from Steam for a
+fixed set of 20 games, plus 10 best sellers of the past 12 months and the 10 most
+wishlisted games due in the next 3 (picked every Monday). They are cut into
+passages with a context header (game, patch, section, date), embedded with a local model
+(bge-small, 384 dimensions, no API) and stored in Postgres. Search merges three rankings
+with Reciprocal Rank Fusion: keyword (Postgres full-text search, all-words matches first),
+vector (pgvector HNSW) and, when the question names a version, passages of that version.
 
 **The fact-checker** (`api/app/graphs/factcheck.py`), one run per published piece:
 

@@ -61,9 +61,13 @@ export type Me = User & {
   may_publish: boolean;
 };
 
+/** Where a game's pictures are, for those not at Steam's usual addresses. */
+export type GameArt = { header?: string; capsule?: string; hero?: string };
+
 export type PieceSummary = {
   id: number;
   appid: number;
+  art?: GameArt | null;
   game: string;
   kind: "review" | "patch" | "news" | "opinion";
   title: string;
@@ -114,6 +118,13 @@ export type GameSummary = {
   review_score: string | null;
   /** "2026-07-09"; null if it isn't out yet */
   released?: string | null;
+  /** the release date of a game that isn't out yet */
+  coming?: string | null;
+  /** on the front page as a new release or an upcoming one */
+  section?: "new" | "upcoming" | null;
+  /** its best-voted pieces, for games in a section */
+  previews?: PieceSummary[];
+  art?: GameArt | null;
 };
 
 export type DigestQuote = {
@@ -141,6 +152,7 @@ export type Month = {
 
 export type Game = {
   appid: number;
+  art?: GameArt | null;
   name: string;
   store: Record<string, string>;
   store_url: string;

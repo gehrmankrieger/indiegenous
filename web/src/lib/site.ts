@@ -15,15 +15,17 @@ export const KIND_LABELS = {
 
 export const VERDICT_LABELS = { buy: "Buy", wait: "Wait for a sale", skip: "Skip" } as const;
 
-// Game art from Steam's image servers, by app id. Every game on Steam has these files.
+// Game art from Steam's image servers. Most games have these files under their app id; for the
+// others the API sends the addresses.
+type WithArt = { appid: number; art?: { header?: string; capsule?: string; hero?: string } | null };
 const STEAM_ART = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps";
 export const art = {
   /** 460 × 215 */
-  header: (appid: number) => `${STEAM_ART}/${appid}/header.jpg`,
+  header: (g: WithArt) => g.art?.header ?? `${STEAM_ART}/${g.appid}/header.jpg`,
   /** 616 × 353 */
-  capsule: (appid: number) => `${STEAM_ART}/${appid}/capsule_616x353.jpg`,
-  /** 3840 × 1240, no logo or text on it */
-  hero: (appid: number) => `${STEAM_ART}/${appid}/library_hero.jpg`,
+  capsule: (g: WithArt) => g.art?.capsule ?? `${STEAM_ART}/${g.appid}/capsule_616x353.jpg`,
+  /** 3840 × 1240, no logo or text on it (or a 1920 × 1080 screenshot) */
+  hero: (g: WithArt) => g.art?.hero ?? `${STEAM_ART}/${g.appid}/library_hero.jpg`,
 };
 
 /** Steam's review score, from text like "Very Positive, 437,538 reviews, 89% positive". */
@@ -52,6 +54,25 @@ export function newestFirst<G extends { pieces: number; released?: string | null
       b.pieces - a.pieces ||
       newer(date(a), date(b)),
   );
+}
+
+type Release = { pieces: number; section?: string | null; released?: string | null; coming?: string | null };
+const PER_SECTION = 10;
+
+/** New releases: the most written about first, then the newest. */
+export function newReleases<G extends Release>(games: G[]): G[] {
+  return games
+    .filter((g) => g.section === "new")
+    .sort((a, b) => b.pieces - a.pieces || (b.released ?? "").localeCompare(a.released ?? ""))
+    .slice(0, PER_SECTION);
+}
+
+/** Upcoming games: the soonest first. */
+export function comingSoon<G extends Release>(games: G[]): G[] {
+  return games
+    .filter((g) => g.section === "upcoming")
+    .sort((a, b) => (a.coming ?? "").localeCompare(b.coming ?? ""))
+    .slice(0, PER_SECTION);
 }
 
 /** Steam's own bands: 80% and up positive, 70% mostly positive, 40% mixed, below that negative. */
