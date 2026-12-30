@@ -112,6 +112,8 @@ export type GameSummary = {
   name: string;
   pieces: number;
   review_score: string | null;
+  /** "2026-07-09"; null if it isn't out yet */
+  released?: string | null;
 };
 
 export type DigestQuote = {

@@ -2,16 +2,17 @@ import Link from "next/link";
 import { Suspense } from "react";
 
 import { Cover } from "@/components/Art";
-import { GameCard, GameRow } from "@/components/GameCard";
+import { GameCard } from "@/components/GameCard";
 import { Loading, SectionHead } from "@/components/Loading";
-import { LeadStory, PieceCard } from "@/components/PieceCard";
+import { LeadStory } from "@/components/PieceCard";
+import { PieceGrid } from "@/components/PieceGrid";
 import { api, type GameSummary, type PieceSummary } from "@/lib/api";
-import { art } from "@/lib/site";
+import { art, newestFirst, PIECES_PER_PAGE } from "@/lib/site";
 
 function SortTabs({ sort }: { sort: "new" | "top" }) {
   const tab = (value: "new" | "top", label: string) => (
     <Link
-      href={value === "new" ? "/" : "/?sort=top"}
+      href={value === "top" ? "/" : "/?sort=new"}
       aria-current={sort === value ? "page" : undefined}
       className={`rounded-md px-3 py-1 text-sm font-semibold ${sort === value ? "bg-raised text-fg" : "text-muted hover:text-fg"}`}
     >
@@ -20,8 +21,8 @@ function SortTabs({ sort }: { sort: "new" | "top" }) {
   );
   return (
     <div className="flex gap-1 rounded-lg border border-line p-1">
-      {tab("new", "New")}
       {tab("top", "Top")}
+      {tab("new", "New")}
     </div>
   );
 }
@@ -100,18 +101,18 @@ function Welcome({ games }: { games: GameSummary[] }) {
 }
 
 async function Front({ searchParams }: { searchParams: PageProps<"/">["searchParams"] }) {
-  const sort = (await searchParams).sort === "top" ? "top" : "new";
-  const [pieces, games] = await Promise.all([
-    api<PieceSummary[]>(`/feed?sort=${sort}&limit=30`),
+  const sort = (await searchParams).sort === "new" ? "new" : "top";
+  const [found, games] = await Promise.all([
+    api<PieceSummary[]>(`/feed?sort=${sort}&limit=${PIECES_PER_PAGE + 1}`),
     api<GameSummary[]>("/games"),
   ]);
-  if (pieces.length === 0 && sort === "new") return <Welcome games={games} />;
+  if (found.length === 0) return <Welcome games={games} />;
 
-  const [lead, ...rest] = pieces;
-  const talkedAbout = [...games].sort((a, b) => b.pieces - a.pieces).slice(0, 6);
+  const [lead, ...rest] = found.slice(0, PIECES_PER_PAGE);
+  const newGames = newestFirst(games).slice(0, 6);
   return (
     <>
-      {lead && <LeadStory piece={lead} />}
+      <LeadStory piece={lead} />
       <div className="mt-12 grid gap-10 lg:grid-cols-[1fr_300px]">
         <section>
           <SectionHead title={sort === "top" ? "Top pieces" : "Latest"}>
@@ -119,34 +120,35 @@ async function Front({ searchParams }: { searchParams: PageProps<"/">["searchPar
           </SectionHead>
           {rest.length === 0 ? (
             <p className="card p-6 text-muted">
-              {lead ? "More pieces will show up here." : "Nothing here yet."}{" "}
+              More pieces will show up here.{" "}
               <Link href="/write" className="font-semibold text-accent hover:underline">
                 Write one.
               </Link>
             </p>
           ) : (
-            <div className="grid gap-6 sm:grid-cols-2">
-              {rest.map((p) => (
-                <PieceCard key={p.id} piece={p} />
-              ))}
-            </div>
+            <PieceGrid
+              key={sort}
+              pieces={rest}
+              query={{ sort }}
+              start={PIECES_PER_PAGE}
+              more={found.length > PIECES_PER_PAGE}
+            />
           )}
-        </section>
-        <aside className="space-y-6">
-          <HowItWorks />
-          <div className="card p-4">
-            <div className="mb-2 flex items-center justify-between px-1.5">
-              <h2 className="kicker">Games</h2>
-              <Link href="/games" className="text-xs font-semibold text-muted hover:text-fg">
-                All →
+          <div className="mt-14">
+            <SectionHead title="Games">
+              <Link href="/games" className="text-sm font-semibold text-accent hover:underline">
+                All {games.length} games →
               </Link>
-            </div>
-            <div className="space-y-0.5">
-              {talkedAbout.map((g) => (
-                <GameRow key={g.appid} game={g} />
+            </SectionHead>
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+              {newGames.map((g) => (
+                <GameCard key={g.appid} game={g} />
               ))}
             </div>
           </div>
+        </section>
+        <aside>
+          <HowItWorks />
         </aside>
       </div>
     </>

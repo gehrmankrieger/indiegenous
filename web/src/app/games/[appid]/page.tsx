@@ -6,9 +6,9 @@ import { Cover } from "@/components/Art";
 import { ScoreBadge } from "@/components/GameCard";
 import { Loading, SectionHead } from "@/components/Loading";
 import { OpinionChart } from "@/components/OpinionChart";
-import { PieceCard } from "@/components/PieceCard";
+import { PieceGrid } from "@/components/PieceGrid";
 import { api, ApiError, type DigestPoint, type Game } from "@/lib/api";
-import { art, day, parseScore } from "@/lib/site";
+import { art, day, parseScore, PIECES_PER_PAGE } from "@/lib/site";
 
 const FACTS = ["Developer", "Publisher", "Release date", "Price on Steam (US)", "Platforms", "Genres"];
 
@@ -131,11 +131,12 @@ async function GameView({ params }: { params: PageProps<"/games/[appid]">["param
                 </Link>
               </div>
             ) : (
-              <div className="grid gap-6 sm:grid-cols-2">
-                {game.pieces.map((p) => (
-                  <PieceCard key={p.id} piece={p} />
-                ))}
-              </div>
+              <PieceGrid
+                pieces={game.pieces.slice(0, PIECES_PER_PAGE)}
+                query={{ sort: "new", appid: game.appid }}
+                start={PIECES_PER_PAGE}
+                more={game.pieces.length > PIECES_PER_PAGE}
+              />
             )}
           </section>
         </div>

@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import anthropic
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from app import main
+from app import main, store
 from app.main import PieceIn
 
 BODY = "A long enough piece body. " * 5
@@ -199,3 +201,20 @@ def test_replies_are_for_the_pieces_writer(writer, monkeypatch):
         assert client.put("/notes/1/reply", headers=KEY, json=bad).status_code == 422
     assert client.delete("/notes/1/reply", headers=KEY).status_code == 204
     assert calls[1:] == [(1, None, None)]
+
+
+def test_the_feed_can_be_one_games_or_one_writers(client, monkeypatch):
+    asked = []
+    monkeypatch.setattr(main.store, "feed", lambda conn, **kwargs: asked.append(kwargs) or [])
+    assert client.get("/feed?appid=5&offset=20&limit=21", headers=KEY).json() == []
+    assert client.get("/feed?author_id=7&limit=999&offset=-1&sort=top", headers=KEY).is_success
+    assert asked == [
+        {"sort": "new", "limit": 21, "offset": 20, "appid": 5, "author_id": None},
+        {"sort": "top", "limit": 50, "offset": 0, "appid": None, "author_id": 7}]
+
+
+def test_release_day_reads_steams_date_and_skips_games_not_out():
+    today = date(2026, 12, 29)
+    assert store.release_day("Jul 9, 2026", today) == date(2026, 7, 9)
+    for text in ("Jan 5, 2027", "Coming soon", "Q1 2027", "", None):
+        assert store.release_day(text, today) is None

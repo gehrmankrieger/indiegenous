@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from datetime import UTC, date, datetime
 from typing import Any
 
 import psycopg
@@ -148,11 +149,16 @@ def feed(conn, sort: str = "new", limit: int = 20, offset: int = 0,
              "(coalesce((SELECT sum(value) FROM votes v WHERE v.piece_id = p.id), 0)) / "
              "power(extract(epoch FROM now() - p.published_at) / 3600 + 2, 1.5) DESC, "
              "p.published_at DESC")
+    order += ", p.id DESC"  # a fixed order for ties, so pages don't overlap
     clause = f"WHERE {' AND '.join(where)}" if where else ""
     return rows(conn, f"""
         SELECT {LIST_COLUMNS} FROM pieces p JOIN users u ON u.id = p.author_id
         JOIN games g ON g.appid = p.appid {clause}
         ORDER BY {order} LIMIT %s OFFSET %s""", [*params, limit, offset])
+
+
+def count_pieces(conn, author_id: int) -> int:
+    return row(conn, "SELECT count(*)::int AS n FROM pieces WHERE author_id = %s", [author_id])["n"]
 
 
 def get_piece(conn, piece_id: int, viewer_id: int | None = None) -> dict | None:
@@ -237,13 +243,26 @@ def vote(conn, piece_id: int, user_id: int, value: int) -> int:
 # --- Games ----------------------------------------------------------------------------------------
 
 
+def release_day(text: str | None, today: date) -> date | None:
+    """Steam's "Jul 9, 2026" as a date; None if it isn't out yet or has no exact day."""
+    try:
+        found = datetime.strptime((text or "").strip(), "%b %d, %Y").date()
+    except ValueError:  # "Coming soon", "Q1 2027"
+        return None
+    return found if found <= today else None
+
+
 def list_games(conn) -> list[dict]:
-    return rows(conn, """
+    games = rows(conn, """
         SELECT g.appid, g.name,
                (SELECT count(*) FROM pieces p WHERE p.appid = g.appid)::int AS pieces,
                (SELECT text FROM passages s WHERE s.id = g.appid || ':review_score:steam:0')
-                 AS review_score
+                 AS review_score,
+               (SELECT substring(text FROM 'Release date: ([^\n]*)') FROM passages s
+                 WHERE s.id = g.appid || ':store:store:0') AS released
         FROM games g ORDER BY g.name""")
+    today = datetime.now(UTC).date()
+    return [{**g, "released": release_day(g["released"], today)} for g in games]
 
 
 def facts(text: str) -> dict[str, str]:
@@ -281,7 +300,7 @@ def game_page(conn, appid: int) -> dict | None:
     game["months"] = rows(conn, """
         SELECT to_char(month, 'YYYY-MM') AS month, up, down, patches FROM review_months
         WHERE appid = %s ORDER BY month""", [appid])
-    game["pieces"] = feed(conn, appid=appid, limit=20)
+    game["pieces"] = feed(conn, appid=appid, limit=21)  # one over a page: is there more?
     return game
 
 

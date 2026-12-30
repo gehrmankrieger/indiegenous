@@ -4,6 +4,8 @@ export function day(iso: string | null | undefined): string {
   return iso ? new Date(iso).toISOString().slice(0, 10) : "";
 }
 
+export const PIECES_PER_PAGE = 20;
+
 export const KIND_LABELS = {
   review: "Review",
   patch: "Patch take",
@@ -38,6 +40,18 @@ export function parseScore(text: string | null | undefined): Score | null {
 export function summaryScore(passage: string | null | undefined): Score | null {
   const line = passage?.split("\n").find((l) => l.startsWith("All languages: "));
   return parseScore(line?.slice("All languages: ".length));
+}
+
+/** Newest release year first, then most pieces, then newest release. Unreleased games go last. */
+export function newestFirst<G extends { pieces: number; released?: string | null }>(games: G[]): G[] {
+  const date = (g: G) => g.released ?? "";
+  const newer = (a: string, b: string) => (a === b ? 0 : a < b ? 1 : -1);
+  return [...games].sort(
+    (a, b) =>
+      newer(date(a).slice(0, 4), date(b).slice(0, 4)) ||
+      b.pieces - a.pieces ||
+      newer(date(a), date(b)),
+  );
 }
 
 /** Steam's own bands: 80% and up positive, 70% mostly positive, 40% mixed, below that negative. */

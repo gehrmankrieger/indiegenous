@@ -10,11 +10,22 @@ export function VerdictChip({ verdict }: { verdict: NonNullable<PieceSummary["ve
   return <span className={`chip ${VERDICT_TONES[verdict]}`}>{VERDICT_LABELS[verdict]}</span>;
 }
 
-/** Labels a reader should see before reading: rumor, AI-drafted, the writer's industry tie. */
+/** Labels a reader should see before reading: what the writer got, rumor, AI-drafted, the
+ *  writer's industry tie. */
 export function Labels({ piece }: { piece: PieceSummary }) {
-  if (!piece.rumor && !piece.ai_drafted && !piece.author_industry) return null;
+  const got = [
+    piece.sponsored && "Sponsored",
+    piece.got_free && "Free copy",
+    piece.affiliate && "Affiliate links",
+  ].filter((label) => label !== false);
+  if (!got.length && !piece.rumor && !piece.ai_drafted && !piece.author_industry) return null;
   return (
     <span className="flex flex-wrap gap-1.5">
+      {got.map((label) => (
+        <span key={label} className="chip bg-wait text-black">
+          {label}
+        </span>
+      ))}
       {piece.rumor && <span className="chip bg-wait/15 text-wait">Rumor</span>}
       {piece.ai_drafted && <span className="chip bg-sky-400/15 text-sky-300">AI-drafted</span>}
       {piece.author_industry && (

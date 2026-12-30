@@ -37,6 +37,9 @@ export function GameCard({ game }: { game: GameSummary }) {
         <h3 className="line-clamp-1 font-semibold group-hover:text-accent">{game.name}</h3>
         <div className="flex flex-wrap items-center gap-2">
           <ScoreBadge score={summaryScore(game.review_score)} />
+          {game.released && (
+            <span className="text-xs text-muted">{game.released.slice(0, 4)}</span>
+          )}
           {game.pieces > 0 && (
             <span className="text-xs text-muted">
               {game.pieces} piece{game.pieces === 1 ? "" : "s"}
@@ -44,22 +47,6 @@ export function GameCard({ game }: { game: GameSummary }) {
           )}
         </div>
       </div>
-    </Link>
-  );
-}
-
-/** A compact row for side columns. */
-export function GameRow({ game }: { game: GameSummary }) {
-  const score = summaryScore(game.review_score);
-  return (
-    <Link href={`/games/${game.appid}`} className="group flex items-center gap-3 rounded-lg p-1.5 hover:bg-raised">
-      <span className="relative block h-10 w-[86px] shrink-0 overflow-hidden rounded-md bg-raised">
-        <Cover src={art.header(game.appid)} sizes="86px" />
-      </span>
-      <span className="min-w-0">
-        <span className="block truncate text-sm font-medium group-hover:text-accent">{game.name}</span>
-        {score && <span className="text-xs text-muted">{score.percent}% positive on Steam</span>}
-      </span>
     </Link>
   );
 }

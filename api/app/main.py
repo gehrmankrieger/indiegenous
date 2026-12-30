@@ -135,7 +135,8 @@ def profile(user_id: int, conn: Conn) -> dict:
     user = store.get_user(conn, user_id)
     if user is None:
         raise HTTPException(404, "no such writer")
-    return {**user, "pieces": store.feed(conn, author_id=user_id, limit=50)}
+    return {**user, "pieces": store.feed(conn, author_id=user_id, limit=21),
+            "piece_count": store.count_pieces(conn, user_id)}
 
 
 class Settings(BaseModel):
@@ -259,9 +260,10 @@ def publish(body: PieceIn, user: User, conn: Conn, background: BackgroundTasks) 
 
 
 @api.get("/feed")
-def feed(conn: Conn, sort: Literal["new", "top"] = "new", limit: int = 20,
-         offset: int = 0) -> list[dict]:
-    return store.feed(conn, sort=sort, limit=max(1, min(limit, 50)), offset=max(0, offset))
+def feed(conn: Conn, sort: Literal["new", "top"] = "new", limit: int = 20, offset: int = 0,
+         appid: int | None = None, author_id: int | None = None) -> list[dict]:
+    return store.feed(conn, sort=sort, limit=max(1, min(limit, 50)), offset=max(0, offset),
+                      appid=appid, author_id=author_id)
 
 
 @api.get("/pieces/{piece_id}")

@@ -3,8 +3,9 @@
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 
-import { api, ApiError, type EditorPause } from "@/lib/api";
+import { api, ApiError, type EditorPause, type PieceSummary } from "@/lib/api";
 import { currentUserId } from "@/lib/auth";
+import { PIECES_PER_PAGE } from "@/lib/site";
 
 async function signedIn(): Promise<number> {
   const uid = await currentUserId();
@@ -77,6 +78,34 @@ const EDITOR_SESSION = /^\d+-[0-9a-f]{32}$/;
 
 function checkId(id: number, what: string): void {
   if (!Number.isSafeInteger(id) || id < 1) throw new Error(`No such ${what}.`);
+}
+
+/** Which list of pieces: the feed, one game's or one writer's. */
+export type FeedQuery = { sort: "new" | "top"; appid?: number; author?: number };
+
+/** The next pieces of a list. Public, like the pages that show it. */
+export async function morePieces(
+  query: FeedQuery,
+  offset: number,
+): Promise<{ ok: true; pieces: PieceSummary[]; more: boolean } | { ok: false; error: string }> {
+  try {
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("No such page.");
+    const params = new URLSearchParams({
+      sort: query.sort === "top" ? "top" : "new",
+      limit: String(PIECES_PER_PAGE + 1), // one over: is there more?
+      offset: String(offset),
+    });
+    if (query.appid !== undefined) params.set("appid", String(Number(query.appid)));
+    if (query.author !== undefined) params.set("author_id", String(Number(query.author)));
+    const found = await api<PieceSummary[]>(`/feed?${params}`);
+    return {
+      ok: true,
+      pieces: found.slice(0, PIECES_PER_PAGE),
+      more: found.length > PIECES_PER_PAGE,
+    };
+  } catch (err) {
+    return { ok: false, error: message(err) };
+  }
 }
 
 export async function editPiece(
