@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -26,7 +25,16 @@ from pydantic import BaseModel, Field
 
 from app.graphs import prompts
 from app.graphs.factcheck import find_span
-from app.llm import DEFAULT_MODEL, BudgetExceeded, Claude, Ledger, Model, ModelError
+from app.llm import (
+    API_KEY,
+    DEFAULT_MODEL,
+    BudgetExceeded,
+    Ledger,
+    Model,
+    ModelError,
+    has_key,
+    new_model,
+)
 from app.rag.chunk import RAW_DIR, clean_markup, news_url
 
 PER_SIDE = 25  # reviews that recommend the game, and as many that don't
@@ -209,14 +217,14 @@ def main(argv: list[str] | None = None) -> int:
             prompt = digest_user(game, pick_reviews(appid, reviews))
             print(f"{appid:>8} {game[:30]:30} about {len(prompt) // 4:,} input tokens")
         return 0
-    if not args.stats_only and not os.environ.get("ANTHROPIC_API_KEY"):
-        print("No ANTHROPIC_API_KEY: put the key in api/.env, or use --stats-only.")
+    if not args.stats_only and not has_key():
+        print(f"No {API_KEY}: put the key in api/.env, or use --stats-only.")
         return 1
 
     from app.db import connect, migrate
 
     ledger = Ledger(budget=args.budget)
-    model = None if args.stats_only else Claude(ledger=ledger, model=DEFAULT_MODEL)
+    model = None if args.stats_only else new_model(ledger)
     with connect() as conn:
         migrate(conn)
         for folder in folders:

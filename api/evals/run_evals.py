@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import time
 from collections import Counter
@@ -23,11 +22,19 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
-import anthropic
-
 from app.db import connect
 from app.graphs.factcheck import DbSources, check_piece
-from app.llm import DEFAULT_MODEL, FALLBACK_MODELS, PRICES, BudgetExceeded, Claude, Ledger
+from app.llm import (
+    API_ERROR,
+    API_KEY,
+    DEFAULT_MODEL,
+    FALLBACK_MODELS,
+    PRICES,
+    BudgetExceeded,
+    Ledger,
+    has_key,
+    new_model,
+)
 from app.rag.search import search
 from evals.cases import Case, Claim, load_cases
 
@@ -155,11 +162,11 @@ def match(case: Case, out: dict) -> list[tuple[Claim, object]]:
 
 
 def run_factcheck(budget: float, model_name: str = DEFAULT_MODEL) -> int:
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        print("No ANTHROPIC_API_KEY: put the key in api/.env (see api/.env.example).")
+    if not has_key():
+        print(f"No {API_KEY}: put the key in api/.env (see api/.env.example).")
         return 1
     ledger = Ledger(budget=budget)
-    model = Claude(ledger=ledger, model=model_name)
+    model = new_model(ledger, model_name)
     print(f"Model: {model_name}, budget ${budget:.2f}")
     cases = load_cases()
     rows: list[dict] = []
@@ -176,7 +183,7 @@ def run_factcheck(budget: float, model_name: str = DEFAULT_MODEL) -> int:
             except BudgetExceeded as exc:
                 stopped = str(exc)
                 break
-            except anthropic.APIError as exc:  # keep what the run paid for so far
+            except API_ERROR as exc:  # keep what the run paid for so far
                 stopped = f"the model API stopped the run at {case.id}: {exc}"
                 break
             seconds.append(time.perf_counter() - start)
@@ -195,7 +202,7 @@ def run_factcheck(budget: float, model_name: str = DEFAULT_MODEL) -> int:
     RESULTS_DIR.mkdir(exist_ok=True)
     path = RESULTS_DIR / f"factcheck-{model_name}-{datetime.now():%Y%m%d-%H%M%S}.json"
     path.write_text(json.dumps({
-        "model": model.model, "budget": budget, "stopped": stopped, "rows": rows,
+        "model": model_name, "budget": budget, "stopped": stopped, "rows": rows,
         "unlabelled_flags": unlabelled_flags, "seconds": seconds,
         "calls": [asdict(c) for c in ledger.calls],
     }, indent=1, default=str), encoding="utf-8")

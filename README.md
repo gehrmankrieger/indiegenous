@@ -133,6 +133,11 @@ What the evals found and changed:
 If the model API is down or the account is out of credit, a published piece waits as
 pending and `python -m app.checks` checks it later; the editor says AI help is unavailable.
 
+## Working on it
+
+[AGENTS.md](AGENTS.md) has the layout, the checks to run before a commit and the rules the code
+keeps, for people and for any coding agent.
+
 ## Running it
 
 API (Python 3.12, [uv](https://docs.astral.sh/uv/)):

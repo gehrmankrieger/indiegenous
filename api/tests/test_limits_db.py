@@ -140,7 +140,7 @@ def test_a_piece_sent_during_a_check_is_checked_by_that_run(connect, monkeypatch
 def test_a_writer_over_budget_waits_instead_of_failing(connect, monkeypatch):
     conn = connect()
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
-    monkeypatch.setattr(checks, "Claude", lambda **_: pytest.fail("called the model"))
+    monkeypatch.setattr(checks, "new_model", lambda *_: pytest.fail("called the model"))
     user = sign_in(conn)
     piece = store.create_piece(conn, user["id"], DATA)
     spent(conn, user, 0.30)

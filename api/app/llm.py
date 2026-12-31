@@ -1,4 +1,8 @@
-"""Calls to Claude, in one place: the model, structured output, token use, cost and a budget.
+"""Calls to the model, in one place: structured output, token use, cost and a budget.
+
+This is the only module that knows the provider (Anthropic's Claude). The rest of the code
+uses Model, new_model, has_key, API_ERROR and temporary. For another provider, write a class
+with Model's two methods, change those here, add its prices, and run the evals.
 
 - The key: ANTHROPIC_API_KEY from api/.env, loaded by app.config into this process only.
 - Structured output: each call names a Pydantic class, and the API returns a reply that
@@ -14,6 +18,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -46,6 +51,14 @@ WEB_SEARCH_TOOL = "web_search_20260318"
 MAX_RESUMES = 3  # a long server-side search can pause; resume it at most this often
 
 T = TypeVar("T", bound=BaseModel)
+
+
+API_KEY = "ANTHROPIC_API_KEY"  # the environment variable with the provider's key
+API_ERROR = anthropic.APIError  # what a failed call raises, whatever went wrong
+
+
+def has_key() -> bool:
+    return bool(os.environ.get(API_KEY))
 
 
 class ModelError(RuntimeError):
@@ -234,6 +247,11 @@ class Claude:
         if response.stop_reason == "refusal":
             raise ModelError(f"{step}: the model declined")
         return findings(blocks)
+
+
+def new_model(ledger: Ledger, name: str = DEFAULT_MODEL) -> Model:
+    """The model the site uses."""
+    return Claude(ledger=ledger, model=name)
 
 
 def findings(blocks: list[Any]) -> WebFindings:

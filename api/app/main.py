@@ -16,7 +16,6 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
-import anthropic
 from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, HTTPException
 from langgraph.checkpoint.postgres import PostgresSaver
 from pgvector.psycopg import register_vector
@@ -29,7 +28,7 @@ from app.config import database_url
 from app.db import migrate
 from app.graphs import editor
 from app.graphs.factcheck import DbSources
-from app.llm import Claude, Ledger
+from app.llm import API_ERROR, Ledger, has_key, new_model
 
 log = logging.getLogger(__name__)
 POOLS: dict[str, ConnectionPool] = {}
@@ -356,7 +355,7 @@ class Choices(BaseModel):
 
 
 def editor_graph(conn, ledger: Ledger):
-    return editor.build_editor(Claude(ledger=ledger), DbSources(conn), saver())
+    return editor.build_editor(new_model(ledger), DbSources(conn), saver())
 
 
 @api.post("/editor")
@@ -373,7 +372,7 @@ def run_editor(body: EditorIn, user: dict, conn) -> dict:
     if (spend.editor_runs_today(conn, user["id"]) >= spend.editor_runs_per_day()
             or not spend.under_writer_budget(conn, user["id"])):
         raise HTTPException(429, "editor limit for today reached")
-    if not os.environ.get("ANTHROPIC_API_KEY") or not spend.under_daily_budget(conn):
+    if not has_key() or not spend.under_daily_budget(conn):
         raise HTTPException(503, "AI help is paused for today; publishing still works")
     game_row = store.row(conn, "SELECT name FROM games WHERE appid = %s", [body.appid])
     if game_row is None:
@@ -383,7 +382,7 @@ def run_editor(body: EditorIn, user: dict, conn) -> dict:
     try:
         paused = editor.start(editor_graph(conn, ledger), body.body, body.appid,
                               game_row["name"], session=session)
-    except anthropic.APIError as exc:
+    except API_ERROR as exc:
         raise HTTPException(503, "AI help is unavailable right now; publishing still works") \
             from exc
     finally:

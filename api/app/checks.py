@@ -9,11 +9,10 @@ is spent, or the model API is unavailable, the piece stays 'pending' and is chec
 from __future__ import annotations
 
 import logging
-import os
 
 from app import spend, store
 from app.graphs.factcheck import DbSources, check_piece
-from app.llm import BudgetExceeded, Claude, Ledger, Model, temporary
+from app.llm import BudgetExceeded, Ledger, Model, has_key, new_model, temporary
 
 log = logging.getLogger(__name__)
 
@@ -25,12 +24,12 @@ def check_and_save(conn, piece_id: int, model: Model | None = None) -> str:
                       [piece_id])
     if piece is None:
         return "missing"
-    if model is None and (not os.environ.get("ANTHROPIC_API_KEY")
+    if model is None and (not has_key()
                           or not spend.under_daily_budget(conn)
                           or not spend.under_writer_budget(conn, piece["author_id"])):
         return "pending"  # no key yet, or a day's budget is spent: checked later
     ledger = Ledger(budget=spend.CHECK_BUDGET)
-    model = model or Claude(ledger=ledger)
+    model = model or new_model(ledger)
     try:
         out = check_piece(piece["body"], piece["appid"], model, DbSources(conn))
     except BudgetExceeded:
@@ -53,8 +52,8 @@ def check_and_save(conn, piece_id: int, model: Model | None = None) -> str:
     notes = [] if out is None else [n.model_dump() for n in out.get("notes", [])]
     if not store.save_check(conn, piece_id, piece["revision"], status, results, notes):
         status = "outdated"  # edited or deleted meanwhile; an edit starts its own check
-    if isinstance(model, Claude):
-        spend.record(conn, model.ledger.calls, "factcheck", piece["author_id"], piece_id)
+    if ledger.calls:
+        spend.record(conn, ledger.calls, "factcheck", piece["author_id"], piece_id)
     return status
 
 
