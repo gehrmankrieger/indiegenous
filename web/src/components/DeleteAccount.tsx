@@ -18,7 +18,8 @@ export function DeleteAccount() {
       <p className="mb-4 text-sm leading-relaxed text-muted">
         This removes your account, your pieces with their fact notes and votes, your votes on
         other pieces, and any drafts waiting in the AI editor. It can&apos;t be undone. You can
-        sign in again later, as a new writer.
+        sign in again later, as a new writer. For a day, a scrambled form of your Steam ID is
+        kept so that daily limits still count if you do.
       </p>
       <form
         onSubmit={(event) => {

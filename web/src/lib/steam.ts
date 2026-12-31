@@ -3,8 +3,9 @@
  *
  * 1. The sign-in link sends the reader to Steam with a return address on this site.
  * 2. Steam sends them back with a signed assertion (openid.* parameters).
- * 3. checkAssertion() checks it locally: Steam's endpoint, our return address, a recent
- *    nonce, the signed fields, and a SteamID in the claimed id.
+ * 3. checkAssertion() checks it locally: no repeated parameters, Steam's endpoint, our
+ *    return address with this browser's sign-in state, a recent nonce, the signed fields, and
+ *    a SteamID in the claimed id.
  * 4. verifyWithSteam() asks Steam whether the signature is valid. Steam answers yes only
  *    once per assertion, so a captured assertion can't be replayed.
  * 5. playerSummary() reads the public name and avatar with a Steam Web API key.
@@ -38,7 +39,8 @@ export function steamLoginUrl(returnTo: string, realm: string): string {
 
 /** A path on this site to go to after signing in, or "/" if `next` isn't one. */
 export function safeNext(next: string | null | undefined): string {
-  return next && next.startsWith("/") && !next.startsWith("//") && !next.includes("\\")
+  // Browsers drop tabs and line breaks from addresses, so "/<tab>/evil" would become "//evil".
+  return next && next.startsWith("/") && !next.startsWith("//") && !/[\\\x00-\x1f]/.test(next)
     ? next
     : "/";
 }
@@ -46,13 +48,21 @@ export function safeNext(next: string | null | undefined): string {
 /**
  * The local checks on what Steam sent back. `params` is the query string the reader
  * arrived with; `returnPath` is this site's return address without its query (origin and
- * path). Returns the SteamID, or null if anything is off.
+ * path); `state` is the random value kept in the browser that started this sign-in, so nobody
+ * can sign a reader in with someone else's assertion. Returns the SteamID, or null if
+ * anything is off.
  */
 export function checkAssertion(
   params: URLSearchParams,
   returnPath: string,
+  state: string | null | undefined,
   now: number = Date.now(),
 ): string | null {
+  // A repeated parameter could mean one thing here and another to Steam: an id we read first,
+  // in front of the signed one Steam confirms.
+  const names = [...params.keys()];
+  if (new Set(names).size !== names.length) return null;
+
   if (params.get("openid.ns") !== OPENID_NS) return null;
   if (params.get("openid.mode") !== "id_res") return null;
   if (params.get("openid.op_endpoint") !== STEAM_LOGIN) return null;
@@ -69,6 +79,7 @@ export function checkAssertion(
   for (const [key, value] of returnTo.searchParams) {
     if (params.get(key) !== value) return null;
   }
+  if (!state || returnTo.searchParams.get("state") !== state) return null;
 
   const signed = (params.get("openid.signed") ?? "").split(",");
   if (!MUST_BE_SIGNED.every((field) => signed.includes(field))) return null;

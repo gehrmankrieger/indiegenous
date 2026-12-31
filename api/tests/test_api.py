@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 import anthropic
 import httpx2
 import pytest
@@ -19,6 +21,8 @@ DISCLOSED = {"ai_drafted": False, "got_free": False, "sponsored": False, "affili
 def client(monkeypatch):
     monkeypatch.setenv("SITE_API_KEY", "test-key")
     main.app.dependency_overrides[main.db] = lambda: None  # no database in these tests
+    monkeypatch.setattr(main.spend, "writer_lock", lambda *args: nullcontext(True))
+    monkeypatch.setattr(main.spend, "under_writer_budget", lambda *args: True)
     yield TestClient(main.app)  # not entered: the lifespan (pools) doesn't run
     main.app.dependency_overrides.clear()
 
@@ -67,6 +71,27 @@ def test_deleting_an_account_drops_its_editor_sessions_then_the_writer(client, m
     response = client.delete("/me", headers={"X-Site-Key": "test-key"})
     assert response.status_code == 204
     assert done == [(7, ["7-a", "7-b"])]  # the sessions went first
+
+
+def test_an_account_isnt_deleted_while_ai_works_for_it(client, monkeypatch):
+    main.app.dependency_overrides[main.signed_in] = lambda: {"id": 7, "editor_on": True}
+    monkeypatch.setattr(main.spend, "writer_lock",
+                        lambda conn, uid, purpose: nullcontext(purpose != "factcheck"))
+    monkeypatch.setattr(main.store, "delete_user", lambda *args: pytest.fail("deleted"))
+    assert client.delete("/me", headers={"X-Site-Key": "test-key"}).status_code == 409
+
+
+def test_the_editor_runs_once_at_a_time_and_within_the_writers_budget(client, monkeypatch):
+    main.app.dependency_overrides[main.signed_in] = lambda: {"id": 7, "editor_on": True}
+    monkeypatch.setattr(main.editor, "start", lambda *a, **k: pytest.fail("ran"))
+    monkeypatch.setattr(main.spend, "editor_runs_today", lambda conn, uid: 0)
+    ask = lambda: client.post("/editor", headers={"X-Site-Key": "test-key"},  # noqa: E731
+                              json={"appid": 1, "body": BODY})
+    monkeypatch.setattr(main.spend, "under_writer_budget", lambda *args: False)
+    assert ask().status_code == 429
+    monkeypatch.setattr(main.spend, "under_writer_budget", lambda *args: True)
+    monkeypatch.setattr(main.spend, "writer_lock", lambda *args: nullcontext(False))
+    assert "last draft" in ask().json()["detail"]
 
 
 def test_a_finished_editor_session_is_deleted(client, monkeypatch):
@@ -146,7 +171,7 @@ def writer(client, monkeypatch):
     monkeypatch.setattr(main.store, "delete_piece", lambda conn, pid: calls.append(("gone", pid)))
     monkeypatch.setattr(main.store, "set_reply", lambda conn, *args: calls.append(args))
     monkeypatch.setattr(main.spend, "fact_checks_today", lambda conn, uid: 0)
-    monkeypatch.setattr(main, "run_check", lambda pid: calls.append(("check", pid)))
+    monkeypatch.setattr(main, "run_check", lambda uid: calls.append(("check", uid)))
     return client, piece, calls
 
 
@@ -156,7 +181,7 @@ def test_only_changed_text_is_checked_again(writer):
     assert calls == []
     edited = {**OPINION, "body": BODY + "More."}
     assert client.put("/pieces/3", headers=KEY, json=edited).status_code == 200
-    assert calls == [("check", 3)]
+    assert calls == [("check", 7)]  # the writer's waiting pieces
 
 
 def test_an_edit_keeps_the_game_and_kind(writer):
@@ -170,6 +195,15 @@ def test_text_edits_are_capped_but_other_fixes_are_not(writer, monkeypatch):
     edited = {**OPINION, "body": BODY + "More."}
     assert client.put("/pieces/3", headers=KEY, json=edited).status_code == 429
     assert client.put("/pieces/3", headers=KEY, json={**OPINION, "got_free": True}).is_success
+
+
+def test_text_edits_stop_at_the_writers_budget(writer, monkeypatch):
+    client, _, calls = writer
+    monkeypatch.setattr(main.spend, "under_writer_budget", lambda *args: False)
+    edited = {**OPINION, "body": BODY + "More."}
+    assert client.put("/pieces/3", headers=KEY, json=edited).status_code == 429
+    assert client.put("/pieces/3", headers=KEY, json={**OPINION, "got_free": True}).is_success
+    assert calls == []
 
 
 def test_nobody_changes_someone_elses_piece(writer):

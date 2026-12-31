@@ -1,6 +1,7 @@
 import "server-only";
 
 import { io } from "next/cache";
+import { cookies } from "next/headers";
 import type { NextAuthOptions } from "next-auth";
 import { getServerSession } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
@@ -16,6 +17,13 @@ export function siteUrl(): string {
 
 /** Where Steam sends the reader back to (src/app/signin/steam). */
 export const STEAM_RETURN_PATH = "/signin/steam";
+
+/** The cookie that ties a Steam sign-in to the browser that started it (src/app/signin/start).
+ *  Over https, the __Host- prefix stops other hosts from setting it. */
+export function steamStateCookie(): { name: string; secure: boolean } {
+  const secure = siteUrl().startsWith("https://");
+  return { name: secure ? "__Host-steam-state" : "steam-state", secure };
+}
 
 /** A path on this site from a `next` or NextAuth `callbackUrl` value, which may be a
  *  full address on this site. */
@@ -33,7 +41,8 @@ const providers: NextAuthOptions["providers"] = [
     async authorize(credentials) {
       try {
         const params = new URLSearchParams(credentials?.assertion ?? "");
-        const steamId = checkAssertion(params, siteUrl() + STEAM_RETURN_PATH);
+        const state = (await cookies()).get(steamStateCookie().name)?.value;
+        const steamId = checkAssertion(params, siteUrl() + STEAM_RETURN_PATH, state);
         if (!steamId || !(await verifyWithSteam(params))) return null;
         const key = process.env.STEAM_API_KEY;
         const player = key ? await playerSummary(steamId, key) : null;

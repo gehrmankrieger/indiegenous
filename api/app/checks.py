@@ -1,7 +1,9 @@
 """Fact-check a published piece and save its notes.
 
-Runs in the background after publishing. If the day's AI budget is spent, or the model API
-is unavailable, the piece stays 'pending' and is checked later:  uv run python -m app.checks
+Runs in the background after publishing. If the day's AI budget (the site's or the writer's)
+is spent, or the model API is unavailable, the piece stays 'pending' and is checked later:
+
+    uv run python -m app.checks
 """
 
 from __future__ import annotations
@@ -24,8 +26,9 @@ def check_and_save(conn, piece_id: int, model: Model | None = None) -> str:
     if piece is None:
         return "missing"
     if model is None and (not os.environ.get("ANTHROPIC_API_KEY")
-                          or not spend.under_daily_budget(conn)):
-        return "pending"  # no key yet, or the day's budget is spent: checked later
+                          or not spend.under_daily_budget(conn)
+                          or not spend.under_writer_budget(conn, piece["author_id"])):
+        return "pending"  # no key yet, or a day's budget is spent: checked later
     ledger = Ledger(budget=spend.CHECK_BUDGET)
     model = model or Claude(ledger=ledger)
     try:
@@ -55,13 +58,32 @@ def check_and_save(conn, piece_id: int, model: Model | None = None) -> str:
     return status
 
 
+def check_writer(conn, author_id: int) -> dict[tuple[int, int], str]:
+    """Check a writer's pending pieces, one at a time; returns the status of each
+    (id, revision). If their pieces are already being checked, that run takes the new ones too:
+    it looks again after letting go of the lock."""
+    tried: dict[tuple[int, int], str] = {}
+
+    def waiting() -> list[tuple[int, int]]:
+        return [p for p in store.pending_pieces(conn, author_id) if p not in tried]
+
+    while todo := waiting():
+        with spend.writer_lock(conn, author_id, "factcheck") as mine:
+            if not mine:
+                break
+            for piece in todo:
+                tried[piece] = check_and_save(conn, piece[0])
+    return tried
+
+
 def main() -> int:
     from app.db import connect
 
     logging.basicConfig(level=logging.INFO)
     with connect() as conn:
-        for piece_id in store.pending_pieces(conn):
-            print(piece_id, check_and_save(conn, piece_id))
+        for author_id in store.writers_waiting(conn):
+            for (piece_id, _), status in check_writer(conn, author_id).items():
+                print(piece_id, status)
     return 0
 
 

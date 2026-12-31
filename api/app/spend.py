@@ -2,22 +2,34 @@
 
 Every call is saved to ai_calls with who caused it and why. Before AI work starts:
 - the site's spend today must be under DAILY_AI_BUDGET;
+- a writer's own spend today must be under WRITER_AI_BUDGET, so one writer can't use up the
+  site's day;
 - a writer's editor runs today must be under EDITOR_RUNS_PER_DAY;
 - to edit a piece's text (which checks it again), their fact checks today must be under
   FACT_CHECKS_PER_DAY.
+A writer has one editor run and one fact check going at a time (writer_lock): a run's cost is
+saved when it ends, so parallel runs would all pass the checks above.
 Each run also has its own budget (a Ledger), so one long piece can't run away.
 """
 
 from __future__ import annotations
 
 import os
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager, suppress
+from typing import Literal
+
+import psycopg
 
 from app.llm import Call
 
 
 def daily_budget() -> float:
     return float(os.environ.get("DAILY_AI_BUDGET", "1.00"))
+
+
+def writer_budget() -> float:
+    return float(os.environ.get("WRITER_AI_BUDGET", "0.30"))
 
 
 def editor_runs_per_day() -> int:
@@ -70,6 +82,29 @@ def fact_checks_today(conn, user_id: int) -> int:
 
 def under_daily_budget(conn) -> bool:
     return spent_today(conn) < daily_budget()
+
+
+def under_writer_budget(conn, user_id: int) -> bool:
+    found = conn.execute("SELECT coalesce(sum(cost), 0) FROM ai_calls WHERE user_id = %s "
+                         "AND created_at >= date_trunc('day', now())", [user_id]).fetchone()
+    return float(found[0]) < writer_budget()
+
+
+LOCKS = {"editor": 1, "factcheck": 2}
+
+
+@contextmanager
+def writer_lock(conn, user_id: int, purpose: Literal["editor", "factcheck"]) -> Iterator[bool]:
+    """True if this writer has no other run of this kind going, on any server. Doesn't wait.
+    Postgres holds the lock for the connection and frees it if the connection is lost."""
+    key = [LOCKS[purpose], user_id]
+    mine = conn.execute("SELECT pg_try_advisory_lock(%s::int, %s::int)", key).fetchone()[0]
+    try:
+        yield mine
+    finally:
+        if mine:
+            with suppress(psycopg.Error):  # a lost connection has already freed it
+                conn.execute("SELECT pg_advisory_unlock(%s::int, %s::int)", key)
 
 
 # --- The report: python -m app.spend [--days N] -------------------------------------------

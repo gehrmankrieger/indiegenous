@@ -91,7 +91,7 @@ def pick_reviews(appid: int, reviews: list[dict[str, Any]], per_side: int = PER_
 def digest_user(game: str, picked: list[dict]) -> str:
     reviews = "\n".join(
         f'<review label="{p["label"]}" recommends="{"yes" if p["recommended"] else "no"}" '
-        f'hours="{p["hours"]}">\n{prompts.guard(p["text"]).replace("</review>", "")}\n</review>'
+        f'hours="{p["hours"]}">\n{prompts.guard(p["text"])}\n</review>'
         for p in picked)
     return f"<game>{game}</game>\n<reviews>\n{reviews}\n</reviews>"
 

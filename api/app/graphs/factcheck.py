@@ -148,13 +148,13 @@ class ClaimState(TypedDict, total=False):
 # --- Word-for-word checks -------------------------------------------------------------------
 
 # One character for one, so positions in the plain text match the original.
-PLAIN = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"',
+PLAIN = str.maketrans({"‹": "<", "‘": "'", "’": "'", "“": '"', "”": '"',
                        "–": "-", "—": "-", " ": " "})
 
 
 def find_span(haystack: str, needle: str) -> int:
     """Where ``needle`` starts in ``haystack``, word for word, or -1. Forgives only case,
-    runs of whitespace and curly vs straight quotes."""
+    runs of whitespace, curly vs straight quotes and the prompts' stand-in for "<"."""
     words = needle.translate(PLAIN).split()
     if not words:
         return -1

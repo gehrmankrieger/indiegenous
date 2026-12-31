@@ -8,6 +8,7 @@ others.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 
 from app.rag.search import Hit
@@ -165,9 +166,17 @@ DATE_LABELS = {
 }
 
 
+# The tags the prompts are built from, opening or closing, in any case and spacing.
+OUR_TAG = re.compile(
+    r"<(?=\s*/?\s*(?:piece|game|claim|claim_in_context|passages?|source|tried|found_titles"
+    r"|reviews?)\b)", re.IGNORECASE)
+
+
 def guard(text: str) -> str:
-    """Stop a piece from closing its own tag early."""
-    return text.replace("</piece>", "<\\/piece>")
+    """Stop outside text (pieces, reviews, web pages) from closing its own tag or opening one
+    of ours. One character for one, and find_span reads both the same, so a claim or a quote
+    that contains a tag is still found."""
+    return OUR_TAG.sub("‹", text)
 
 
 def extract_user(game: str, piece: str) -> str:
@@ -185,20 +194,20 @@ def render_passage(hit: Hit) -> str:
     if hit.published is not None:
         label = DATE_LABELS.get(hit.kind, "Published on")
         lines.append(f"{label}: {hit.published:%Y-%m-%d}")
-    return "\n".join([*lines, hit.text])
+    return guard("\n".join([*lines, hit.text]))
 
 
 def search_user(game: str, claim: str, standalone: str) -> str:
-    return (f"<game>{game}</game>\n<claim>{claim}</claim>\n"
-            f"<claim_in_context>{standalone}</claim_in_context>")
+    return (f"<game>{game}</game>\n<claim>{guard(claim)}</claim>\n"
+            f"<claim_in_context>{guard(standalone)}</claim_in_context>")
 
 
 def rewrite_user(game: str, claim: str, standalone: str, where: str,
                  tried: Sequence[str], found: Sequence[str]) -> str:
-    tried_lines = "\n".join(f"- {q}" for q in tried)
-    found_lines = "\n".join(f"- {t}" for t in dict.fromkeys(found)) or "- nothing"
-    return (f"<game>{game}</game>\n<claim>{claim}</claim>\n"
-            f"<claim_in_context>{standalone}</claim_in_context>\n"
+    tried_lines = guard("\n".join(f"- {q}" for q in tried))
+    found_lines = guard("\n".join(f"- {t}" for t in dict.fromkeys(found))) or "- nothing"
+    return (f"<game>{game}</game>\n<claim>{guard(claim)}</claim>\n"
+            f"<claim_in_context>{guard(standalone)}</claim_in_context>\n"
             f"<source>{where}</source>\n<tried>\n{tried_lines}\n</tried>\n"
             f"<found_titles>\n{found_lines}\n</found_titles>")
 
@@ -208,6 +217,6 @@ def judge_user(game: str, claim: str, standalone: str, hits: Sequence[Hit]) -> s
         f'<passage label="P{n}">\n{render_passage(hit)}\n</passage>'
         for n, hit in enumerate(hits, start=1)
     )
-    return (f"<game>{game}</game>\n<claim>{claim}</claim>\n"
-            f"<claim_in_context>{standalone}</claim_in_context>\n"
+    return (f"<game>{game}</game>\n<claim>{guard(claim)}</claim>\n"
+            f"<claim_in_context>{guard(standalone)}</claim_in_context>\n"
             f"<passages>\n{passages}\n</passages>")

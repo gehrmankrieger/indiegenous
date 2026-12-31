@@ -2,8 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 
 import { DevSignIn } from "@/components/DevSignIn";
-import { devLogin, localPath, siteUrl, STEAM_RETURN_PATH } from "@/lib/auth";
-import { steamLoginUrl } from "@/lib/steam";
+import { devLogin, localPath } from "@/lib/auth";
 
 export const metadata: Metadata = { title: "Sign in" };
 
@@ -19,7 +18,6 @@ async function SignInOptions({ searchParams }: { searchParams: PageProps<"/signi
   const params = await searchParams;
   const next = localPath(first(params.next) ?? first(params.callbackUrl));
   const error = first(params.error);
-  const returnTo = `${siteUrl()}${STEAM_RETURN_PATH}?${new URLSearchParams({ next })}`;
   return (
     <>
       {error && (
@@ -27,7 +25,7 @@ async function SignInOptions({ searchParams }: { searchParams: PageProps<"/signi
           {ERRORS[error] ?? "Something went wrong while signing in. Please try again."}
         </p>
       )}
-      <a href={steamLoginUrl(returnTo, siteUrl())} className="inline-block rounded transition hover:brightness-110">
+      <a href={`/signin/start?${new URLSearchParams({ next })}`} className="inline-block rounded transition hover:brightness-110">
         {/* Steam asks sites to use its own button; it is a fixed-size image on Steam's CDN. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img

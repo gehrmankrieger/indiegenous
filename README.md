@@ -67,13 +67,16 @@ recommendations per month, with that month's patches.
 
 **Prompt injection.** A writer's text is untrusted input: it sits in tags the prompts call
 data; structured output limits what can come back; and the word-for-word checks mean an
-injected instruction can neither add a claim nor invent a citation. The test set contains
+injected instruction can neither add a claim nor invent a citation. Outside text (pieces,
+reviews, web pages) can't open or close the prompts' own tags. The test set contains
 an injection attempt.
 
 **Spend control.** Every model call's token use is priced and saved per user and per step.
 Each run has its own budget: when a fact check spends it, finished claims keep their results,
-the rest are marked as not checked, and the page says how many. The site has a daily one, and editor runs per writer per day
-are capped.
+the rest are marked as not checked, and the page says how many. The site has a daily budget,
+and so has each writer, whose editor runs and text edits per day are capped too. A writer has
+one run of each kind going at a time, and deleting an account and signing in again doesn't
+reset the day's limits.
 
 ## Evals
 
@@ -138,6 +141,7 @@ API (Python 3.12, [uv](https://docs.astral.sh/uv/)):
 cd api
 uv sync
 uv run pytest                              # tests: no network, no database, no key
+                                           # (TEST_DATABASE_URL adds the ones on Postgres)
 uv run python -m app.ingest.steam          # fetch Steam data (games in app/ingest/games.py)
 uv run python -m app.rag.chunk             # passages
 uv run python -m app.rag.embed             # embeddings (local model)

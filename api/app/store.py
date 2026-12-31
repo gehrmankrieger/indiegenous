@@ -5,6 +5,9 @@ Plain SQL with psycopg; rows come back as dicts. Nothing here calls a model.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import os
 import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -36,8 +39,39 @@ def row(conn: psycopg.Connection, sql: str, params: Sequence[Any] = ()) -> dict 
 USER_COLUMNS = "id, name, avatar_url, industry, editor_on, created_at"
 
 
+def account_hash(provider: str, provider_id: str) -> str:
+    """Stands for a deleted account. Keyed, because sign-in ids are short enough to guess."""
+    return hmac.new(os.environ.get("SITE_API_KEY", "").encode(),
+                    f"{provider}:{provider_id}".encode(), hashlib.sha256).hexdigest()
+
+
+def forget_departed(conn) -> None:
+    """Drop what was kept of accounts deleted more than a day ago."""
+    with conn.transaction():
+        conn.execute("DELETE FROM departed WHERE left_at < now() - interval '1 day'")
+        conn.execute("UPDATE ai_calls SET departed = NULL WHERE departed IS NOT NULL "
+                     "AND departed NOT IN (SELECT account FROM departed)")
+
+
 def upsert_user(conn, provider: str, provider_id: str, name: str,
                 avatar_url: str | None) -> dict:
+    """Create or update a writer. One who deleted their account in the past day gets that
+    day's limits back, not a fresh set."""
+    forget_departed(conn)
+    account = account_hash(provider, provider_id)
+    with conn.transaction():
+        user = save_user(conn, provider, provider_id, name, avatar_url)
+        back = row(conn, "DELETE FROM departed WHERE account = %s RETURNING last_published_at",
+                   [account])
+        if back:
+            conn.execute("UPDATE users SET last_published_at = %s WHERE id = %s",
+                         [back["last_published_at"], user["id"]])
+            conn.execute("UPDATE ai_calls SET user_id = %s, departed = NULL WHERE departed = %s",
+                         [user["id"], account])
+    return user
+
+
+def save_user(conn, provider: str, provider_id: str, name: str, avatar_url: str | None) -> dict:
     return row(conn, f"""
         INSERT INTO users (provider, provider_id, name, avatar_url) VALUES (%s, %s, %s, %s)
         ON CONFLICT (provider, provider_id)
@@ -52,9 +86,20 @@ def get_user(conn, user_id: int) -> dict | None:
 def delete_user(conn, user_id: int) -> None:
     """Remove a writer and everything they made: their pieces (with those pieces' notes and
     votes) and their own votes. The AI spend log keeps its rows, without the writer's id or
-    the deleted pieces' ids, so daily spend totals stay right."""
+    the deleted pieces' ids, so daily spend totals stay right. For a day, a hash of the
+    account is kept so its daily limits still count if it comes back."""
+    forget_departed(conn)
     with conn.transaction():
-        conn.execute("UPDATE ai_calls SET user_id = NULL WHERE user_id = %s", [user_id])
+        user = row(conn, "SELECT provider, provider_id, last_published_at FROM users "
+                         "WHERE id = %s FOR UPDATE", [user_id])
+        if user is None:
+            return
+        account = account_hash(user["provider"], user["provider_id"])
+        conn.execute("INSERT INTO departed (account, last_published_at) VALUES (%s, %s)",
+                     [account, user["last_published_at"]])
+        conn.execute("UPDATE ai_calls SET user_id = NULL, departed = CASE WHEN created_at > "
+                     "now() - interval '1 day' THEN %s END WHERE user_id = %s",
+                     [account, user_id])
         conn.execute("DELETE FROM votes WHERE user_id = %s", [user_id])
         conn.execute("DELETE FROM pieces WHERE author_id = %s", [user_id])  # notes, votes cascade
         conn.execute("DELETE FROM users WHERE id = %s", [user_id])
@@ -83,6 +128,14 @@ def may_publish(conn, user: dict) -> bool:
 PIECE_FIELDS = ("appid", "kind", "title", "body", "verdict", "platform", "version_played",
                 "patch_url", "source_urls", "rumor", "ai_drafted", "got_free", "sponsored",
                 "affiliate")
+
+
+def publish(conn, user: dict, data: dict) -> int | None:
+    """Save a new piece and return its id, or None if the writer has to wait. The writer's
+    row is locked, so pieces sent at the same moment are counted one after the other."""
+    with conn.transaction():
+        conn.execute("SELECT 1 FROM users WHERE id = %s FOR UPDATE", [user["id"]])
+        return create_piece(conn, user["id"], data) if may_publish(conn, user) else None
 
 
 def create_piece(conn, author_id: int, data: dict) -> int:
@@ -223,9 +276,18 @@ def set_reply(conn, note_id: int, text: str | None, url: str | None) -> None:
         WHERE id = %s""", [text, url, text, note_id])
 
 
-def pending_pieces(conn) -> list[int]:
-    return [r["id"] for r in rows(
-        conn, "SELECT id FROM pieces WHERE check_status = 'pending' ORDER BY id")]
+def pending_pieces(conn, author_id: int) -> list[tuple[int, int]]:
+    """(id, revision) of a writer's pieces that wait for a fact check."""
+    return [(r["id"], r["revision"]) for r in rows(
+        conn, "SELECT id, revision FROM pieces WHERE check_status = 'pending' "
+              "AND author_id = %s ORDER BY id", [author_id])]
+
+
+def writers_waiting(conn) -> list[int]:
+    """Writers with a piece that waits for a fact check, the longest waiting first."""
+    return [r["author_id"] for r in rows(
+        conn, "SELECT author_id FROM pieces WHERE check_status = 'pending' "
+              "GROUP BY author_id ORDER BY min(id)")]
 
 
 def vote(conn, piece_id: int, user_id: int, value: int) -> int:

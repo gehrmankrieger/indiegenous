@@ -37,6 +37,7 @@ from app.ingest.releases import new_and_upcoming, pick_due
 from app.ingest.steam import SteamClient, SteamError, fetch_game
 from app.rag.chunk import Passage, build_game
 from app.rag.embed import embed_passages
+from app.store import forget_departed
 
 NEWS_KINDS = ("patch", "announcement")
 USUAL_ART = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps"
@@ -138,6 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with connect() as conn:
             migrate(conn)
+            forget_departed(conn)
             written = [r[0] for r in conn.execute("SELECT DISTINCT appid FROM pieces")]
             picked = dict(conn.execute(
                 "SELECT appid, listed_on FROM games WHERE listed_on IS NOT NULL").fetchall())

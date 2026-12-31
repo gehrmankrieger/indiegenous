@@ -13,17 +13,20 @@ import {
 const RETURN_PATH = "https://site.example/signin/steam";
 const NOW = Date.parse("2026-12-18T10:02:00Z");
 const ID = "76561190000000001";
+const VICTIM = "https://steamcommunity.com/openid/id/76561190000000002";
+const STATE = "random-state";
 
 /** What Steam sends back after a good sign-in, with optional changes. */
 function assertion(changes: Record<string, string | null> = {}) {
   const params = new URLSearchParams({
     next: "/write",
+    state: STATE,
     "openid.ns": "http://specs.openid.net/auth/2.0",
     "openid.mode": "id_res",
     "openid.op_endpoint": STEAM_LOGIN,
     "openid.claimed_id": `https://steamcommunity.com/openid/id/${ID}`,
     "openid.identity": `https://steamcommunity.com/openid/id/${ID}`,
-    "openid.return_to": `${RETURN_PATH}?next=%2Fwrite`,
+    "openid.return_to": `${RETURN_PATH}?next=%2Fwrite&state=${STATE}`,
     "openid.response_nonce": "2026-12-18T10:01:30ZabcDEF",
     "openid.assoc_handle": "1234567890",
     "openid.signed":
@@ -50,20 +53,20 @@ describe("steamLoginUrl", () => {
 
 describe("checkAssertion", () => {
   it("returns the SteamID of a good assertion", () => {
-    assert.equal(checkAssertion(assertion(), RETURN_PATH, NOW), ID);
+    assert.equal(checkAssertion(assertion(), RETURN_PATH, STATE, NOW), ID);
   });
 
   it("accepts the claimed id over plain http too", () => {
     const http = `http://steamcommunity.com/openid/id/${ID}`;
     const params = assertion({ "openid.claimed_id": http, "openid.identity": http });
-    assert.equal(checkAssertion(params, RETURN_PATH, NOW), ID);
+    assert.equal(checkAssertion(params, RETURN_PATH, STATE, NOW), ID);
   });
 
   const refused: [string, Record<string, string | null>][] = [
     ["another provider", { "openid.op_endpoint": "https://evil.example/openid/login" }],
     ["a cancelled sign-in", { "openid.mode": "cancel" }],
     ["another site's return address",
-      { "openid.return_to": "https://evil.example/signin/steam?next=%2Fwrite" }],
+      { "openid.return_to": `https://evil.example/signin/steam?next=%2Fwrite&state=${STATE}` }],
     ["a return parameter we didn't get", { next: "/settings" }],
     ["an unsigned return address",
       { "openid.signed": "signed,op_endpoint,claimed_id,identity,response_nonce,assoc_handle" }],
@@ -75,13 +78,39 @@ describe("checkAssertion", () => {
     ["a claimed id that isn't a SteamID",
       { "openid.claimed_id": "https://steamcommunity.com/openid/id/someone",
         "openid.identity": "https://steamcommunity.com/openid/id/someone" }],
+    ["a sign-in without a state", { "openid.return_to": `${RETURN_PATH}?next=%2Fwrite` }],
     ["no return address", { "openid.return_to": null }],
   ];
   for (const [what, changes] of refused) {
     it(`refuses ${what}`, () => {
-      assert.equal(checkAssertion(assertion(changes), RETURN_PATH, NOW), null);
+      assert.equal(checkAssertion(assertion(changes), RETURN_PATH, STATE, NOW), null);
     });
   }
+});
+
+describe("checkAssertion against forged sign-ins", () => {
+  const ids = { "openid.claimed_id": VICTIM, "openid.identity": VICTIM };
+
+  it("refuses someone else's id in front of or behind the signed one", () => {
+    const before = new URLSearchParams(`${new URLSearchParams(ids)}&${assertion()}`);
+    const behind = new URLSearchParams(`${assertion()}&${new URLSearchParams(ids)}`);
+    assert.equal(checkAssertion(before, RETURN_PATH, STATE, NOW), null);
+    assert.equal(checkAssertion(behind, RETURN_PATH, STATE, NOW), null);
+  });
+
+  it("refuses any repeated parameter", () => {
+    for (const [key, value] of assertion()) {
+      const params = assertion();
+      params.append(key, value);
+      assert.equal(checkAssertion(params, RETURN_PATH, STATE, NOW), null, key);
+    }
+  });
+
+  it("refuses a sign-in this browser didn't start", () => {
+    for (const state of ["another-state", "", null, undefined]) {
+      assert.equal(checkAssertion(assertion(), RETURN_PATH, state, NOW), null);
+    }
+  });
 });
 
 describe("verifyWithSteam", () => {
@@ -124,6 +153,8 @@ describe("safeNext", () => {
     assert.equal(safeNext("//evil.example"), "/");
     assert.equal(safeNext("https://evil.example"), "/");
     assert.equal(safeNext("/\\evil.example"), "/");
+    assert.equal(safeNext("/\t/evil.example"), "/");
+    assert.equal(safeNext("/\n/evil.example"), "/");
     assert.equal(safeNext(null), "/");
   });
 });

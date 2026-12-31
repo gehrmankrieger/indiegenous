@@ -60,6 +60,7 @@ async def lifespan(app: FastAPI):
     saver().setup()  # the editor's paused sessions live here
     with POOLS["db"].connection() as conn:
         migrate(conn)
+        store.forget_departed(conn)
         dropped = sessions.drop(saver(), sessions.unused_for(conn))
     if dropped:
         log.info("dropped %s editor sessions unused for %s days", dropped, sessions.SESSION_DAYS)
@@ -161,9 +162,14 @@ def me(user: User, conn: Conn) -> dict:
 @api.delete("/me", status_code=204)
 def delete_me(user: User, conn: Conn) -> None:
     """Delete the writer's account: their editor sessions (which hold drafts) first, then
-    the writer with their pieces, notes and votes."""
-    sessions.drop(saver(), sessions.of_user(conn, user["id"]))
-    store.delete_user(conn, user["id"])
+    the writer with their pieces, notes and votes. Not while AI works for them: that run's
+    cost is saved when it ends, and would no longer count as theirs."""
+    with (spend.writer_lock(conn, user["id"], "editor") as no_editor,
+          spend.writer_lock(conn, user["id"], "factcheck") as no_check):
+        if not (no_editor and no_check):
+            raise HTTPException(409, "AI is still working on your text; try again in a minute")
+        sessions.drop(saver(), sessions.of_user(conn, user["id"]))
+        store.delete_user(conn, user["id"])
 
 
 # --- Games and pages ---------------------------------------------------------------------------
@@ -243,19 +249,19 @@ def own_piece(piece_id: int, user: User, conn: Conn) -> dict:
 OwnPiece = Annotated[dict, Depends(own_piece)]
 
 
-def run_check(piece_id: int) -> None:
+def run_check(author_id: int) -> None:
     with POOLS["db"].connection() as conn:
-        checks.check_and_save(conn, piece_id)
+        checks.check_writer(conn, author_id)
 
 
 @api.post("/pieces", status_code=201)
 def publish(body: PieceIn, user: User, conn: Conn, background: BackgroundTasks) -> dict:
     if store.row(conn, "SELECT 1 FROM games WHERE appid = %s", [body.appid]) is None:
         raise HTTPException(422, "no such game")
-    if not store.may_publish(conn, user):
+    piece_id = store.publish(conn, user, piece_data(body))
+    if piece_id is None:
         raise HTTPException(429, "new writers can publish one piece a day")
-    piece_id = store.create_piece(conn, user["id"], piece_data(body))
-    background.add_task(run_check, piece_id)  # fact notes run on every published piece
+    background.add_task(run_check, user["id"])  # fact notes run on every published piece
     return {"id": piece_id}
 
 
@@ -280,11 +286,13 @@ def edit(body: PieceIn, piece: OwnPiece, conn: Conn, background: BackgroundTasks
     """Change a published piece. New text is fact-checked again."""
     if (body.appid, body.kind) != (piece["appid"], piece["kind"]):
         raise HTTPException(422, "a piece's game and kind can't change")
-    if (body.body != piece["body"]
-            and spend.fact_checks_today(conn, piece["author_id"]) >= spend.fact_checks_per_day()):
+    writer = piece["author_id"]
+    if body.body != piece["body"] and (
+            spend.fact_checks_today(conn, writer) >= spend.fact_checks_per_day()
+            or not spend.under_writer_budget(conn, writer)):
         raise HTTPException(429, "too many text edits today; try again tomorrow")
     if store.update_piece(conn, piece["id"], piece_data(body)):
-        background.add_task(run_check, piece["id"])
+        background.add_task(run_check, writer)
     return {"id": piece["id"]}
 
 
@@ -355,7 +363,15 @@ def editor_graph(conn, ledger: Ledger):
 def editor_start(body: EditorIn, user: User, conn: Conn) -> dict:
     if not user["editor_on"]:
         raise HTTPException(403, "the AI editor is off in your settings")
-    if spend.editor_runs_today(conn, user["id"]) >= spend.editor_runs_per_day():
+    with spend.writer_lock(conn, user["id"], "editor") as mine:
+        if not mine:
+            raise HTTPException(429, "the editor is still reading your last draft")
+        return run_editor(body, user, conn)
+
+
+def run_editor(body: EditorIn, user: dict, conn) -> dict:
+    if (spend.editor_runs_today(conn, user["id"]) >= spend.editor_runs_per_day()
+            or not spend.under_writer_budget(conn, user["id"])):
         raise HTTPException(429, "editor limit for today reached")
     if not os.environ.get("ANTHROPIC_API_KEY") or not spend.under_daily_budget(conn):
         raise HTTPException(503, "AI help is paused for today; publishing still works")
